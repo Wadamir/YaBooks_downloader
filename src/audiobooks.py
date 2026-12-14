@@ -191,6 +191,19 @@ class AudiobooksDownloader:
             emit("failed", error="No chapters could be downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
             return False
+
+        if len(audio_files) != len(chapters_info):
+            missing = len(chapters_info) - len(audio_files)
+            error = f"Could not download {missing} of {len(chapters_info)} chapters"
+            console.print(f"\n   [red]{error}[/red]")
+            emit(
+                "failed",
+                error=error,
+                downloaded=len(audio_files),
+                total=len(chapters_info),
+            )
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            return False
         
         console.print("   [cyan]Объединение глав в M4B...[/cyan]")
         emit("progress", stage="merging_audiobook")
@@ -218,12 +231,24 @@ class AudiobooksDownloader:
                 chapter_num = chapter["number"]
                 chapter_file = temp_dir / f"Глава_{chapter_num:02d}.m4a"
                 result = None
-                try:
-                    await self.downloader.download_file_sequential(chapter["url"], chapter_file)
-                    if chapter_file.exists() and chapter_file.stat().st_size > 0:
-                        result = (chapter_file, chapter)
-                except Exception as e:
-                    console.print(f"\n   [yellow]Ошибка скачивания {chapter['title']}:[/yellow] {e}")
+                last_error = None
+                for attempt in range(1, 3):
+                    try:
+                        await self.downloader.download_file_sequential(chapter["url"], chapter_file)
+                        if chapter_file.exists() and chapter_file.stat().st_size > 0:
+                            result = (chapter_file, chapter)
+                            break
+                    except Exception as e:
+                        last_error = e
+                        if attempt == 1:
+                            console.print(
+                                f"\n   [yellow]Повтор скачивания {chapter['title']}...[/yellow]"
+                            )
+                if result is None:
+                    console.print(
+                        f"\n   [yellow]Ошибка скачивания {chapter['title']}:[/yellow] "
+                        f"{last_error or 'empty chapter file'}"
+                    )
                 done_count += 1
                 console.print(f"   [dim]Скачано глав: {done_count}/{total}[/dim]", end='\r')
                 emit("progress", stage="downloading_chapters", done=done_count, total=total)
