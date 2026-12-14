@@ -249,9 +249,15 @@ class AudiobooksDownloader:
                         f"\n   [yellow]Ошибка скачивания {chapter['title']}:[/yellow] "
                         f"{last_error or 'empty chapter file'}"
                     )
-                done_count += 1
-                console.print(f"   [dim]Скачано глав: {done_count}/{total}[/dim]", end='\r')
-                emit("progress", stage="downloading_chapters", done=done_count, total=total)
+                    emit(
+                        "chapter_failed",
+                        chapter=chapter["title"],
+                        number=chapter["number"],
+                    )
+                else:
+                    done_count += 1
+                    console.print(f"   [dim]Скачано глав: {done_count}/{total}[/dim]", end='\r')
+                    emit("progress", stage="downloading_chapters", done=done_count, total=total)
                 return result
 
         results = await asyncio.gather(*[_download_one(c) for c in chapters_info])
@@ -407,7 +413,13 @@ class AudiobooksDownloader:
             
             process = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            await process.communicate()
+            try:
+                await asyncio.wait_for(process.communicate(), timeout=1800)
+            except asyncio.TimeoutError:
+                process.kill()
+                await process.communicate()
+                console.print("\n   [red]FFmpeg превысил таймаут объединения[/red]")
+                return False
             
             if process.returncode == 0 and temp_output.exists() and temp_output.stat().st_size > 0:
                 if output_path.exists():
