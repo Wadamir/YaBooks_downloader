@@ -47,15 +47,16 @@ class DownloadEngine:
                         success = await operation(context)
                         if success:
                             context.on_progress(DownloadStage.VERIFY)
-                            if context.output_path is not None and not context.output_path.exists():
+                            output_path = context.output_path
+                            if output_path is None or not output_path.exists():
                                 raise DownloadError(
-                                    f"Output file was not created: {context.output_path}"
+                                    f"Output file was not created: {output_path}"
                                 )
-                            size_bytes = context.output_path.stat().st_size
+                            size_bytes = output_path.stat().st_size
                             context.on_progress(
                                 DownloadStage.FINISHED,
                                 {
-                                    "file_path": str(context.output_path.resolve()),
+                                    "file_path": str(output_path.resolve()),
                                     "size_bytes": size_bytes,
                                 },
                             )
