@@ -4,9 +4,10 @@ from rich.console import Console
 
 from src.config import URLS
 from src.i18n import t
+from src.utils.progress import console_output_file
 from .base import YandexBooksDownloader
 
-console = Console()
+console = Console(file=console_output_file())
 
 
 class ComicsDownloader:

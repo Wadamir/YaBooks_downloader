@@ -25,7 +25,9 @@ from src.config import (
 from src.utils.utils import sanitize_filename, format_series_position
 from src.i18n import t
 
-console = Console()
+from src.utils.progress import console_output_file, emit
+
+console = Console(file=console_output_file())
 
 
 def _should_retry_exception(exc: BaseException) -> bool:
@@ -38,7 +40,7 @@ class YandexBooksDownloader:
     def __init__(self):
         self.client: Optional[httpx.AsyncClient] = None
         self.download_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
-        self.bitrate_mode = "max_bit_rate"
+        self.bitrate_mode = "min_bit_rate"
         self.downloaded_edition_uuids: Dict[Path, str] = {}
 
     async def initialize(self, token: str):
@@ -108,7 +110,30 @@ class YandexBooksDownloader:
         seen_uuids = set()
         sep = "&" if "?" in base_url else "?"
 
-        data = await self.api_get(base_url)
+        emit("download_lifecycle", kind="page", status="start", page=1, url=base_url)
+        try:
+            data = await self.api_get(base_url)
+            initial_items = data.get(item_key, [])
+            emit(
+                "download_lifecycle",
+                kind="page",
+                status="finish",
+                page=1,
+                url=base_url,
+                success=True,
+                items=len(initial_items),
+            )
+        except Exception as e:
+            emit(
+                "download_lifecycle",
+                kind="page",
+                status="finish",
+                page=1,
+                url=base_url,
+                success=False,
+                error=str(e),
+            )
+            return all_items
         items = data.get(item_key, [])
         if not items:
             return all_items
@@ -117,11 +142,32 @@ class YandexBooksDownloader:
 
         next_page = data.get("next_page") or data.get("next")
         if isinstance(next_page, str) and next_page:
+            page_number = 2
             while next_page:
                 next_url = next_page if next_page.startswith("http") else f"{BASE_URL}/{next_page.lstrip('/')}"
+                emit("download_lifecycle", kind="page", status="start", page=page_number, url=next_url)
                 try:
                     data = await self.api_get(next_url)
-                except Exception:
+                    page_items = data.get(item_key, [])
+                    emit(
+                        "download_lifecycle",
+                        kind="page",
+                        status="finish",
+                        page=page_number,
+                        url=next_url,
+                        success=True,
+                        items=len(page_items),
+                    )
+                except Exception as e:
+                    emit(
+                        "download_lifecycle",
+                        kind="page",
+                        status="finish",
+                        page=page_number,
+                        url=next_url,
+                        success=False,
+                        error=str(e),
+                    )
                     break
                 items = data.get(item_key, [])
                 if not items:
@@ -129,6 +175,7 @@ class YandexBooksDownloader:
                 if self._add_unique_items(items, all_items, seen_uuids) == 0:
                     break
                 next_page = data.get("next_page") or data.get("next")
+                page_number += 1
             return all_items
 
         page = 2
@@ -141,9 +188,29 @@ class YandexBooksDownloader:
             else:
                 url = f"{base_url}{sep}offset={offset}"
 
+            emit("download_lifecycle", kind="page", status="start", page=page, url=url)
             try:
                 data = await self.api_get(url)
-            except Exception:
+                page_items = data.get(item_key, [])
+                emit(
+                    "download_lifecycle",
+                    kind="page",
+                    status="finish",
+                    page=page,
+                    url=url,
+                    success=True,
+                    items=len(page_items),
+                )
+            except Exception as e:
+                emit(
+                    "download_lifecycle",
+                    kind="page",
+                    status="finish",
+                    page=page,
+                    url=url,
+                    success=False,
+                    error=str(e),
+                )
                 break
 
             items = data.get(item_key, [])
@@ -427,6 +494,7 @@ class YandexBooksDownloader:
         language = book_data.get("language")
         age_restriction = book_data.get("age_restriction")
         publication_date = book_data.get("publication_date")
+        isbn = book_data.get("isbn")
 
         type_url_map = {"book": "books", "audiobook": "audiobooks", "comicbook": "comicbooks"}
         url_type = type_url_map.get(content_type, "books")
@@ -449,6 +517,7 @@ class YandexBooksDownloader:
             "language": language,
             "age_restriction": age_restriction,
             "publication_date": publication_date,
+            "isbn": isbn,
         }
 
         return metadata

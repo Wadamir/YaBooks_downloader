@@ -4,9 +4,10 @@
 
 ## JSON progress events
 
-Use `--json-events` or set `YABOOK_JSON_EVENTS=1` for a machine-readable
-line-oriented protocol. JSON lines are written to stdout; human-readable
-Rich output is written to stderr.
+Используйте `--json-events` или `YABOOK_JSON_EVENTS=1` для
+машиночитаемого протокола с одним JSON-объектом в каждой строке. В этом режиме
+stdout содержит только JSON: текст Rich-консоли, предупреждения, ошибки и логи
+приложения преобразуются в JSON-события.
 
 ## Логирование
 
@@ -27,15 +28,47 @@ setup_logger(log_json=False)
 
 Сообщения логов и интерфейс по умолчанию используют английский язык.
 
-Example events:
+Пример событий:
 
 ```json
 {"event":"progress","stage":"reading_info"}
 {"event":"progress","stage":"downloading_chapters","done":12,"total":40}
 {"event":"progress","stage":"merging_audiobook"}
+{"event":"console","level":"info","message":"Detected type: audiobook"}
+{"event":"console","level":"warning","message":"Retrying download Chapter 02"}
+{"event":"console","level":"error","message":"Error downloading Chapter 01"}
+{"level":"INFO","logger":"httpx","message":"HTTP Request: GET https://api.bookmate.yandex.net/api/v5/audiobooks/UUID"}
 {"event":"completed","file_path":"/app/MyBooks/Author/Book.m4b","size_bytes":123456}
 {"event":"failed","error":"Could not create M4B file"}
 ```
+
+### Справочник JSON-событий
+
+| Событие | Статус / поля | Назначение |
+|---|---|---|
+| `progress` | `stage=reading_info` | Чтение метаданных ресурса |
+| `progress` | `stage=downloading_chapters`, `done`, `total` | Прогресс скачивания глав |
+| `progress` | `stage=merging_audiobook` | Начало объединения FFmpeg |
+| `console` | `level=info\|warning\|error`, `message` | Текст консоли в JSON-протоколе |
+| HTTP/application log | `timestamp`, `level`, `logger`, `message` | Строка стандартного логгера |
+| `download_lifecycle` | `kind=page`, `status=start\|finish`, `page`, `url` | Жизненный цикл скачивания страницы API |
+| `download_lifecycle` | `kind=chapter`, `status=start\|finish`, `number`, `chapter`, `success`, `bytes` | Жизненный цикл скачивания главы |
+| `download_lifecycle` | `kind=merge`, `status=start\|finish`, `chapters`, `success`, `file_path`, `size_bytes` | Жизненный цикл объединения M4B |
+| `download_lifecycle` | `kind=audiobook`, `status=finish`, `success`, `title`, `file_path`, `size_bytes`, `message` | Итоговое состояние аудиокниги |
+| `chapter_started` | `number`, `chapter` | Начата последовательность попыток скачивания главы |
+| `chapter_retry` | `number`, `chapter`, `attempt`, `error` | Начата повторная попытка скачивания главы |
+| `chapter_completed` | `number`, `chapter`, `bytes` | Глава успешно скачана |
+| `chapter_failed` | `number`, `chapter` | Глава не скачалась после всех попыток |
+| `chapter_speed` | `number`, `chapter`, поля скорости скачивания | Статистика передачи главы |
+| `merge_started` | `chapters` | Начато объединение FFmpeg |
+| `merge_completed` | `file_path`, `size_bytes` | Объединение FFmpeg завершено |
+| `completed` | `file_path`, `size_bytes` | Скачивание завершено |
+| `failed` | `error` | Скачивание завершилось ошибкой |
+
+Для каждой главы и страницы API отправляются два JSON-события жизненного
+цикла: `status=start`, затем `status=finish`. Объединение M4B также
+использует пару `start`/`finish`. В finish-событии есть `success=true` или
+`success=false`; при ошибке дополнительно передается поле `error`.
 
 Docker build and run:
 
@@ -68,7 +101,7 @@ YABOOK_DOWNLOAD_RETRY_ATTEMPTS=3
 YABOOK_DOWNLOAD_RETRY_DELAY=2
 YABOOK_TITLE_MAX_LENGTH=60
 YABOOK_LANG=en
-YABOOK_JSON_EVENTS=0
+YABOOK_JSON_EVENTS=1
 YABOOK_DOWNLOAD_DIR=MyBooks
 YABOOK_HTTP_TIMEOUT=120
 YABOOK_LOG_LEVEL=INFO
@@ -114,7 +147,17 @@ __Параметры (необязательные):__
   *--max_bitrate*&ensp;&ensp;&ensp;Загрузка аудиокниг в максимальном качестве
   *--min_bitrate*&ensp;&ensp;&ensp;Загрузка аудиокниг в минимальном качестве
   *--metadata-only*&ensp;&ensp;&ensp;Только получение метаданных без скачивания файлов
+  *--metadat-only*&ensp;&ensp;&ensp;Совместимый псевдоним для `--metadata-only`
+  *--metadata-format json|text*&ensp;&ensp;&ensp;Формат метаданных (`json` используется по умолчанию)
   *--json-events*&ensp;&ensp;&ensp;Вывод прогресса в формате JSON
+
+Примеры режима получения метаданных:
+
+```bash
+python main.py --metadata-only https://books.yandex.ru/books/UUID
+docker compose run --rm yabooks --metadata-only https://books.yandex.ru/books/UUID
+docker compose run --rm yabooks --metadat-only --metadata-format text https://books.yandex.ru/audiobooks/UUID
+```
 
 Язык интерфейса также можно задать переменной окружения:
 

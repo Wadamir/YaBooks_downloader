@@ -7,8 +7,9 @@ A downloader for books, audiobooks, comics, series, and authors from Yandex Book
 ## JSON progress events
 
 Use `--json-events` or set `YABOOK_JSON_EVENTS=1` for a machine-readable,
-line-oriented protocol. JSON lines are written to stdout, while human-readable
-Rich output is written to stderr.
+line-oriented protocol. In this mode, stdout contains only JSON lines. Rich
+console output, warnings, errors, and application logs are converted to JSON
+events.
 
 ## Logging
 
@@ -35,9 +36,41 @@ Example events:
 {"event":"progress","stage":"reading_info"}
 {"event":"progress","stage":"downloading_chapters","done":12,"total":40}
 {"event":"progress","stage":"merging_audiobook"}
+{"event":"console","level":"info","message":"Detected type: audiobook"}
+{"event":"console","level":"warning","message":"Retrying download Chapter 02"}
+{"event":"console","level":"error","message":"Error downloading Chapter 01"}
+{"level":"INFO","logger":"httpx","message":"HTTP Request: GET https://api.bookmate.yandex.net/api/v5/audiobooks/UUID"}
 {"event":"completed","file_path":"/app/MyBooks/Author/Book.m4b","size_bytes":123456}
 {"event":"failed","error":"Could not create M4B file"}
 ```
+
+### JSON event reference
+
+| Event | Status / fields | Meaning |
+|---|---|---|
+| `progress` | `stage=reading_info` | Resource metadata is being read |
+| `progress` | `stage=downloading_chapters`, `done`, `total` | Chapter download progress |
+| `progress` | `stage=merging_audiobook` | FFmpeg merge has started |
+| `console` | `level=info\|warning\|error`, `message` | Console text in the JSON protocol |
+| HTTP/application log | `timestamp`, `level`, `logger`, `message` | Standard logger line |
+| `download_lifecycle` | `kind=page`, `status=start\|finish`, `page`, `url` | API page download lifecycle |
+| `download_lifecycle` | `kind=chapter`, `status=start\|finish`, `number`, `chapter`, `success`, `bytes` | Chapter download lifecycle |
+| `download_lifecycle` | `kind=merge`, `status=start\|finish`, `chapters`, `success`, `file_path`, `size_bytes` | M4B merge lifecycle |
+| `download_lifecycle` | `kind=audiobook`, `status=finish`, `success`, `title`, `file_path`, `size_bytes`, `message` | Final audiobook download result |
+| `chapter_started` | `number`, `chapter` | A chapter download attempt sequence started |
+| `chapter_retry` | `number`, `chapter`, `attempt`, `error` | A chapter download retry started |
+| `chapter_completed` | `number`, `chapter`, `bytes` | A chapter downloaded successfully |
+| `chapter_failed` | `number`, `chapter` | A chapter failed after retries |
+| `chapter_speed` | `number`, `chapter`, download and average speed fields | Chapter transfer statistics |
+| `merge_started` | `chapters` | FFmpeg merge started |
+| `merge_completed` | `file_path`, `size_bytes` | FFmpeg merge completed |
+| `completed` | `file_path`, `size_bytes` | Download completed |
+| `failed` | `error` | Download failed |
+
+Every chapter and API page has a pair of JSON lifecycle records: `status=start`
+followed by `status=finish`. A merge also has a start/finish pair. Finish
+records contain `success=true` or `success=false`; failed finish records include
+an `error` field.
 
 ## Authorization
 
@@ -46,7 +79,7 @@ Set `YABOOK_AUTH_TOKEN` in a `.env` file in the repository root:
 ```env
 YABOOK_AUTH_TOKEN=your-yandex-books-token
 YABOOK_LANG=en
-YABOOK_JSON_EVENTS=0
+YABOOK_JSON_EVENTS=1
 YABOOK_DOWNLOAD_DIR=MyBooks
 ```
 
@@ -143,8 +176,18 @@ Optional parameters:
 - `--lang=ru` and `--lang=en`: Alternative syntax for selecting the interface language.
 - `--max_bitrate`: Download audiobooks at maximum quality.
 - `--min_bitrate`: Download audiobooks at minimum quality.
-- `--metadata-only`: Return only resource metadata as a JSON event and do not download files.
+- `--metadata-only`: Return only resource metadata and do not download files.
+- `--metadat-only`: Compatibility alias for `--metadata-only`.
+- `--metadata-format json|text`: Choose metadata output format. JSON is used by default.
 - `--json-events`: Emit machine-readable JSON progress events.
+
+Metadata-only examples:
+
+```bash
+python main.py --metadata-only https://books.yandex.ru/books/UUID
+python main.py --metadata-only --metadata-format text https://books.yandex.ru/audiobooks/UUID
+docker compose run --rm yabooks --metadata-only https://books.yandex.ru/books/UUID
+```
 
 The language can also be set through the environment:
 

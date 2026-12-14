@@ -14,11 +14,11 @@ from rich.console import Console
 from src.config import URLS
 from src.config import FFMPEG_TIMEOUT
 from .base import YandexBooksDownloader
-from ..utils.progress import emit, json_events_enabled
+from ..utils.progress import emit, json_events_enabled, console_output_file
 from ..utils.utils import SystemExitException
 from ..i18n import t
 
-console = Console(file=sys.stderr if json_events_enabled() else sys.stdout)
+console = Console(file=console_output_file())
 
 
 class AudiobooksDownloader:
@@ -26,21 +26,7 @@ class AudiobooksDownloader:
         self.downloader = downloader
 
     def ask_bitrate(self) -> str:
-        try:
-            console.print(f"\n[bold]{t('audio.select_quality')}[/bold]")
-            console.print(f"1. {t('audio.maximum')}")
-            console.print(f"2. {t('audio.minimum')}")
-            console.print(f"0. {t('exit')}")
-            choice = console.input(f"[bold]{t('audio.select')} [1/2/0/] (1): [/bold]").strip()
-            if choice == "0":
-                raise SystemExitException()
-            elif choice == "2":
-                return "min_bit_rate"
-            return "max_bit_rate"
-        except SystemExitException:
-            raise
-        except Exception:
-            return "max_bit_rate"
+        return "min_bit_rate"
 
     async def download(self, resource: dict, metadata: Optional[dict] = None, verbose: bool = False) -> bool:
         uuid = resource["uuid"]
@@ -210,6 +196,12 @@ class AudiobooksDownloader:
         console.print(f"   [cyan]{t('audio.merging')}[/cyan]")
         emit("progress", stage="merging_audiobook")
         emit("merge_started", chapters=len(audio_files))
+        emit(
+            "download_lifecycle",
+            kind="merge",
+            status="start",
+            chapters=len(audio_files),
+        )
         success = await self.merge_chapters(audio_files, successful_chapters, m4b_path, cover_data, metadata)
         
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -217,10 +209,37 @@ class AudiobooksDownloader:
         if success and m4b_path.exists():
             file_size = m4b_path.stat().st_size
             console.print(f"[green]{t('audio.downloaded')}   ✓   ({file_size / 1024 / 1024:.1f} MB)[/green]")
+            emit(
+                "download_lifecycle",
+                kind="merge",
+                status="finish",
+                success=True,
+                chapters=len(audio_files),
+                file_path=str(m4b_path.resolve()),
+                size_bytes=file_size,
+            )
             emit("completed", file_path=str(m4b_path.resolve()), size_bytes=file_size)
+            emit(
+                "download_lifecycle",
+                kind="audiobook",
+                status="finish",
+                success=True,
+                title=metadata.get("title", t("unknown")),
+                file_path=str(m4b_path.resolve()),
+                size_bytes=file_size,
+                message=f"{t('audio.downloaded')} ({file_size / 1024 / 1024:.1f} MB)",
+            )
             return True
         else:
             console.print(f"\n   [red]{t('audio.create_m4b_error')}[/red]")
+            emit(
+                "download_lifecycle",
+                kind="merge",
+                status="finish",
+                success=False,
+                chapters=len(audio_files),
+                error="Could not create M4B file",
+            )
             emit("failed", error="Could not create M4B file")
             return False
 
@@ -240,6 +259,13 @@ class AudiobooksDownloader:
                 last_error = None
                 emit(
                     "chapter_started",
+                    chapter=chapter["title"],
+                    number=chapter["number"],
+                )
+                emit(
+                    "download_lifecycle",
+                    kind="chapter",
+                    status="start",
                     chapter=chapter["title"],
                     number=chapter["number"],
                 )
@@ -300,12 +326,31 @@ class AudiobooksDownloader:
                         chapter=chapter["title"],
                         number=chapter["number"],
                     )
+                    emit(
+                        "download_lifecycle",
+                        kind="chapter",
+                        status="finish",
+                        success=False,
+                        chapter=chapter["title"],
+                        number=chapter["number"],
+                        bytes=0,
+                        error=str(last_error or "empty chapter file"),
+                    )
                 else:
                     done_count += 1
                     console.print(f"   [dim]{t('chapters_downloaded')}: {done_count}/{total}[/dim]", end='\r')
                     emit("progress", stage="downloading_chapters", done=done_count, total=total)
                     emit(
                         "chapter_completed",
+                        chapter=chapter["title"],
+                        number=chapter["number"],
+                        bytes=chapter_file.stat().st_size,
+                    )
+                    emit(
+                        "download_lifecycle",
+                        kind="chapter",
+                        status="finish",
+                        success=True,
                         chapter=chapter["title"],
                         number=chapter["number"],
                         bytes=chapter_file.stat().st_size,

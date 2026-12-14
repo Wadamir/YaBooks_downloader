@@ -1,13 +1,14 @@
 """Authentication helpers."""
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from rich.console import Console
 
 from src.config import HEADERS, BASE_URL
 from src.i18n import t
+from src.utils.progress import console_output_file
 
-console = Console()
+console = Console(file=console_output_file())
 
 
 def get_auth_token() -> str:
@@ -46,25 +47,28 @@ def run_auth_webview() -> Optional[str]:
     """Open the authentication window and obtain a token."""
     try:
         import urllib.parse
-        import webview
+        import webview as webview_module
 
-        def on_loaded(window):
+        def on_loaded(window: Any) -> None:
             if "yx4483e97bab6e486a9822973109a14d05.oauth.yandex.ru" in urllib.parse.urlparse(window.get_current_url()).netloc:
                 url = urllib.parse.urlparse(window.get_current_url())
                 try:
                     window.auth_token = urllib.parse.parse_qs(url.fragment)['access_token'][0]
                     window.destroy()
-                except:
+                except (AttributeError, KeyError, IndexError):
                     pass
 
-        window = webview.create_window(
+        window: Any = webview_module.create_window(
             t('auth.webview_title'),
             'https://oauth.yandex.ru/authorize?response_type=token&client_id=4483e97bab6e486a9822973109a14d05'
         )
-        window.events.loaded += on_loaded
-        window.auth_token = None
-        webview.start()
-        return window.auth_token
+        events: Any = getattr(window, "events", None)
+        if events is None:
+            raise RuntimeError("The webview window events API is unavailable")
+        events.loaded += on_loaded
+        setattr(window, "auth_token", None)
+        webview_module.start()
+        return getattr(window, "auth_token", None)
     except ImportError:
         console.print(f"[yellow]{t('auth.pywebview_missing')}[/yellow]")
         return None

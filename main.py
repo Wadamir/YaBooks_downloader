@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Downloader for Yandex Books."""
 import asyncio
+import json
 import logging
 import os
 import re
@@ -17,8 +18,8 @@ from rich.prompt import Prompt
 from rich.table import Table
 
 from src.config import (
+    BASE_URL,
     URLS,
-    HEADERS,
     TITLE_MAX_LENGTH,
     MYBOOKS_DIR,
     DOWNLOAD_RETRY_ATTEMPTS,
@@ -31,15 +32,13 @@ from src.downloaders.base import YandexBooksDownloader
 from src.downloaders.books import BooksDownloader
 from src.downloaders.audiobooks import AudiobooksDownloader
 from src.downloaders.comics import ComicsDownloader
-from src.utils.progress import emit, json_events_enabled
+from src.utils.progress import emit, json_events_enabled, console_output_file
 from src.utils.utils import SystemExitException
 from src.utils.logger import setup_logger
 from src.i18n import t, set_language
 
 console = Console(
-    file=sys.stderr
-    if json_events_enabled() or "--json-events" in sys.argv
-    else sys.stdout
+    file=console_output_file()
 )
 
 TYPE_NAMES_ICON = {
@@ -94,9 +93,6 @@ class YaBooksApp:
 
     @staticmethod
     def _candidate_ffmpeg_dirs() -> List[Path]:
-        if sys.platform != "win32":
-            return []
-
         dirs: List[Path] = []
         local_appdata = os.environ.get("LOCALAPPDATA")
         program_data = os.environ.get("PROGRAMDATA")
@@ -153,11 +149,8 @@ class YaBooksApp:
             self._print_no_ffmpeg()
             return False
         if not self.bitrate_set:
-            try:
-                self.downloader.bitrate_mode = self.audiobooks.ask_bitrate()
-                self.bitrate_set = True
-            except SystemExitException:
-                return False
+            self.downloader.bitrate_mode = "min_bit_rate"
+            self.bitrate_set = True
         return True
 
     async def initialize(self):
@@ -166,6 +159,19 @@ class YaBooksApp:
 
     async def close(self):
         await self.downloader.close()
+
+    @staticmethod
+    def print_metadata(metadata: dict, output_format: str) -> None:
+        if output_format == "json":
+            sys.stdout.write(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
+            sys.stdout.flush()
+            return
+
+        for key, value in metadata.items():
+            if isinstance(value, (dict, list)):
+                value = json.dumps(value, ensure_ascii=False)
+            sys.stdout.write(f"{key}: {value if value is not None else ''}\n")
+        sys.stdout.flush()
 
     @staticmethod
     def _extract_uuid_from_slug(raw_id: str) -> str:
@@ -302,7 +308,7 @@ class YaBooksApp:
     async def process_series(self, series_uuid: str):
         temp_title = ""
         try:
-            series_meta_data = await self.downloader.api_get(f"{BASE_URL if 'BASE_URL' in globals() else 'https://api.bookmate.yandex.net/api/v5'}/series/{series_uuid}")
+            series_meta_data = await self.downloader.api_get(f"{BASE_URL}/series/{series_uuid}")
             s_obj = series_meta_data.get("series", series_meta_data)
             if isinstance(s_obj, dict) and s_obj.get("title"):
                 temp_title = f"\"{s_obj['title']}\" "
@@ -505,6 +511,7 @@ class YaBooksApp:
         args = sys.argv[1:]
         url_arg = None
         metadata_only = False
+        metadata_format = "json"
         index = 0
         while index < len(args):
             arg = args[index]
@@ -515,6 +522,13 @@ class YaBooksApp:
                 index += 1
             elif arg == "--metadata-only":
                 metadata_only = True
+            elif arg == "--metadat-only":
+                metadata_only = True
+            elif arg.startswith("--metadata-format="):
+                metadata_format = arg.split("=", 1)[1].strip().lower()
+            elif arg == "--metadata-format" and index + 1 < len(args):
+                metadata_format = args[index + 1].strip().lower()
+                index += 1
             elif arg == "--json-events":
                 os.environ["YABOOK_JSON_EVENTS"] = "1"
             elif arg == "--max_bitrate":
@@ -537,6 +551,8 @@ class YaBooksApp:
             console.print(f"  --lang ru|en      Language")
             console.print(f"  --max_bitrate    {t('main.max_bitrate')}")
             console.print(f"  --min_bitrate    {t('main.min_bitrate')}")
+            console.print(f"  --metadata-only  {t('main.metadata_only')}")
+            console.print(f"  --metadata-format json|text  {t('main.metadata_format')}")
             console.print(f"\n[bold]{t('main.link_may_be')}[/bold]")
             console.print(f"  {t('book').lower()}        https://books.yandex.ru/books/UUID")
             if self.ffmpeg_available:
@@ -564,37 +580,22 @@ class YaBooksApp:
                 console.print(f"[red]{t('main.resource_type_not_found')}[/red]")
                 return
 
-        type_name = RESOURCE_TYPE_NAMES.get(content_type, content_type)
-        console.print(f"[cyan]{t('main.type_detected')}: {type_name}[/cyan]")
-        emit("progress", stage="reading_info")
+        if metadata_format not in ("json", "text"):
+            console.print("[red]Invalid metadata format. Use json or text.[/red]")
+            return
 
         if metadata_only:
             info, metadata = await self.downloader.get_resource_info(uuid, content_type)
-            if not self.downloader.check_availability(info, content_type):
+            if not info:
                 emit("failed", error="Unavailable")
+                console.print(f"[red]{t('main.resource_type_not_found')}[/red]")
                 return
-            emit(
-                "metadata",
-                title=metadata.get("title"),
-                author=", ".join(metadata.get("authors") or []),
-                description=metadata.get("annotation"),
-                cover_url=metadata.get("cover_url"),
-                series=(
-                    (metadata.get("series_list") or [{}])[0].get("title")
-                    if metadata.get("series_list")
-                    else None
-                ),
-                publisher=(
-                    (metadata.get("publishers") or [None])[0]
-                    if metadata.get("publishers")
-                    else None
-                ),
-                isbn=metadata.get("isbn"),
-                genres=metadata.get("genres"),
-                year=metadata.get("publication_date"),
-                narrator=", ".join(metadata.get("narrators") or []),
-            )
+            self.print_metadata(metadata, metadata_format)
             return
+
+        type_name = RESOURCE_TYPE_NAMES.get(content_type, content_type)
+        console.print(f"[cyan]{t('main.type_detected')}: {type_name}[/cyan]")
+        emit("progress", stage="reading_info")
         if self.bitrate_set:
             name = t("main.maximum") if self.downloader.bitrate_mode == "max_bit_rate" else t("main.minimum")
             console.print(f"[cyan]{t('main.audio_quality')}: {name}[/cyan]")
@@ -616,7 +617,14 @@ async def main():
     log_level = getattr(logging, LOG_LEVEL, logging.INFO)
     if not isinstance(log_level, int):
         log_level = logging.INFO
-    setup_logger(log_json=LOG_JSON, level=log_level)
+    metadata_mode = "--metadata-only" in sys.argv or "--metadat-only" in sys.argv
+    if metadata_mode:
+        root_logger = logging.getLogger()
+        root_logger.handlers.clear()
+        root_logger.addHandler(logging.NullHandler())
+        logging.disable(logging.CRITICAL)
+    else:
+        setup_logger(log_json=LOG_JSON or json_events_enabled(), level=log_level)
 
     app = YaBooksApp()
     await app.initialize()
