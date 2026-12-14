@@ -31,7 +31,7 @@ from src.errors import (
     YabooksError,
 )
 
-from src.utils.progress import console_output_file
+from src.utils.progress import console_output_file, emit
 from src.api import YandexBooksApi
 
 console = Console(file=console_output_file())
@@ -100,7 +100,10 @@ class YandexBooksDownloader:
         seen_uuids = set()
         sep = "&" if "?" in base_url else "?"
 
+        page = 1
+        emit("download_lifecycle", kind="page", status="start", page=page, url=base_url)
         data = await self.api_get(base_url)
+        emit("download_lifecycle", kind="page", status="finish", page=page, url=base_url)
         items = data.get(item_key, [])
         if not items:
             return all_items
@@ -112,7 +115,9 @@ class YandexBooksDownloader:
             page_number = 2
             while next_page:
                 next_url = next_page if next_page.startswith("http") else f"{BASE_URL}/{next_page.lstrip('/')}"
+                emit("download_lifecycle", kind="page", status="start", page=page_number, url=next_url)
                 data = await self.api_get(next_url)
+                emit("download_lifecycle", kind="page", status="finish", page=page_number, url=next_url)
                 items = data.get(item_key, [])
                 if not items:
                     break
@@ -132,7 +137,9 @@ class YandexBooksDownloader:
             else:
                 url = f"{base_url}{sep}offset={offset}"
 
+            emit("download_lifecycle", kind="page", status="start", page=page, url=url)
             data = await self.api_get(url)
+            emit("download_lifecycle", kind="page", status="finish", page=page, url=url)
 
             items = data.get(item_key, [])
             if not items:

@@ -14,7 +14,7 @@ from rich.console import Console
 from src.config import URLS
 from src.config import FFMPEG_TIMEOUT
 from .base import YandexBooksDownloader
-from ..utils.progress import console_output_file
+from ..utils.progress import console_output_file, emit
 from ..utils.utils import SystemExitException
 from ..i18n import t
 from ..errors import ChapterDownloadFailed, DownloadError, ResourceUnavailableError
@@ -170,6 +170,16 @@ class AudiobooksDownloader:
         audio_files, successful_chapters = await self._download_chapters(chapters_info, temp_dir, context)
         
         if not audio_files:
+            emit(
+                "download_lifecycle",
+                kind="audiobook",
+                status="finish",
+                success=False,
+                title=title,
+                file_path=None,
+                size_bytes=0,
+                message=t("audio.no_chapters"),
+            )
             raise DownloadError(t("audio.no_chapters"))
         
         console.print(f"   [cyan]{t('audio.merging')}[/cyan]")
@@ -184,8 +194,28 @@ class AudiobooksDownloader:
             console.print(f"[green]{t('audio.downloaded')}   ✓   ({file_size / 1024 / 1024:.1f} MB)[/green]")
             if context is not None:
                 context.output_path = m4b_path
+            emit(
+                "download_lifecycle",
+                kind="audiobook",
+                status="finish",
+                success=True,
+                title=title,
+                file_path=str(m4b_path),
+                size_bytes=file_size,
+                message="Audiobook downloaded",
+            )
             return True
         else:
+            emit(
+                "download_lifecycle",
+                kind="audiobook",
+                status="finish",
+                success=False,
+                title=title,
+                file_path=str(m4b_path),
+                size_bytes=0,
+                message=t("audio.create_m4b_error"),
+            )
             raise DownloadError(t("audio.create_m4b_error"))
 
     async def _download_chapters(
@@ -207,6 +237,19 @@ class AudiobooksDownloader:
                 chapter_file = temp_dir / f"{t('chapter_prefix')}_{chapter_num:02d}.m4a"
                 result = None
                 last_error = None
+                emit(
+                    "chapter_started",
+                    number=chapter_num,
+                    chapter=chapter["title"],
+                )
+                emit(
+                    "download_lifecycle",
+                    kind="chapter",
+                    status="start",
+                    number=chapter_num,
+                    chapter=chapter["title"],
+                    bytes=0,
+                )
                 for attempt in range(1, 3):
                     try:
                         download_stats = await self.downloader.download_file_sequential(
@@ -224,6 +267,14 @@ class AudiobooksDownloader:
                             break
                     except Exception as e:
                         last_error = e
+                        if attempt < 3:
+                            emit(
+                                "chapter_retry",
+                                number=chapter_num,
+                                chapter=chapter["title"],
+                                attempt=attempt + 1,
+                                error=str(e),
+                            )
                         if attempt == 1:
                             console.print(
                                 f"\n   [yellow]{t('audio.retry_download')} {chapter['title']}...[/yellow]"
@@ -234,6 +285,20 @@ class AudiobooksDownloader:
                         f"{last_error or 'empty chapter file'}"
                     )
                     error = last_error or DownloadError("empty chapter file")
+                    emit(
+                        "chapter_failed",
+                        number=chapter_num,
+                        chapter=chapter["title"],
+                    )
+                    emit(
+                        "download_lifecycle",
+                        kind="chapter",
+                        status="finish",
+                        number=chapter_num,
+                        chapter=chapter["title"],
+                        success=False,
+                        bytes=0,
+                    )
                     return None, {
                         "chapter": chapter,
                         "number": chapter["number"],
@@ -244,6 +309,36 @@ class AudiobooksDownloader:
                     }
                 else:
                     done_count += 1
+                    chapter_bytes = chapter_file.stat().st_size
+                    if isinstance(download_stats, dict):
+                        speed = float(download_stats.get("bytes_per_second", 0.0))
+                        elapsed = float(download_stats.get("elapsed_seconds", 0.0))
+                    else:
+                        speed = 0.0
+                        elapsed = 0.0
+                    emit(
+                        "chapter_completed",
+                        number=chapter_num,
+                        chapter=chapter["title"],
+                        bytes=chapter_bytes,
+                    )
+                    emit(
+                        "chapter_speed",
+                        number=chapter_num,
+                        chapter=chapter["title"],
+                        bytes_per_second=round(speed, 2),
+                        average_bytes_per_second=round(speed, 2),
+                        elapsed_seconds=round(elapsed, 2),
+                    )
+                    emit(
+                        "download_lifecycle",
+                        kind="chapter",
+                        status="finish",
+                        number=chapter_num,
+                        chapter=chapter["title"],
+                        success=True,
+                        bytes=chapter_bytes,
+                    )
                     console.print(f"   [dim]{t('chapters_downloaded')}: {done_count}/{total}[/dim]", end='\r')
                     if context is not None:
                         elapsed = max(
@@ -311,6 +406,16 @@ class AudiobooksDownloader:
         cover_data: Optional[bytes], 
         metadata: dict
     ) -> bool:
+        emit(
+            "merge_started",
+            chapters=len(audio_files),
+        )
+        emit(
+            "download_lifecycle",
+            kind="merge",
+            status="start",
+            chapters=len(audio_files),
+        )
         temp_dir = output_path.parent / "merge_temp"
         temp_dir.mkdir(parents=True, exist_ok=True)
         
@@ -439,6 +544,21 @@ class AudiobooksDownloader:
                 if output_path.exists():
                     output_path.unlink()
                 temp_output.rename(output_path)
+                size_bytes = output_path.stat().st_size
+                emit(
+                    "merge_completed",
+                    file_path=str(output_path),
+                    size_bytes=size_bytes,
+                )
+                emit(
+                    "download_lifecycle",
+                    kind="merge",
+                    status="finish",
+                    chapters=len(audio_files),
+                    success=True,
+                    file_path=str(output_path),
+                    size_bytes=size_bytes,
+                )
                 return True
             else:
                 raise DownloadError(
@@ -446,6 +566,15 @@ class AudiobooksDownloader:
                 )
                     
         except Exception as e:
+            emit(
+                "download_lifecycle",
+                kind="merge",
+                status="finish",
+                chapters=len(audio_files),
+                success=False,
+                file_path=str(output_path),
+                size_bytes=0,
+            )
             if isinstance(e, DownloadError):
                 raise
             raise DownloadError(f"{t('ffmpeg.merge_error')}: {e}") from e

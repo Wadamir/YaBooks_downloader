@@ -33,6 +33,7 @@ class JsonConsoleOutput(TextIOBase):
     def write(self, text: str) -> int:
         if not text:
             return 0
+        self._buffer += text
         return len(text)
 
     def flush(self) -> None:
@@ -54,7 +55,22 @@ def console_output_file() -> TextIO:
 def emit(event: str, **data: Any) -> None:
     if not json_events_enabled():
         return
-    if event not in {"stage", "metadata", "progress", "completed", "failed"}:
+    if event not in {
+        "stage",
+        "metadata",
+        "progress",
+        "download_lifecycle",
+        "chapter_started",
+        "chapter_retry",
+        "chapter_completed",
+        "chapter_failed",
+        "chapter_speed",
+        "merge_started",
+        "merge_completed",
+        "console",
+        "completed",
+        "failed",
+    }:
         return
     payload = {
         "event": event,
