@@ -1,1 +1,1 @@
-# Пустой файл для обозначения пакета
+# Empty file that marks this directory as a Python package.

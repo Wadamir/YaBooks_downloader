@@ -3,7 +3,7 @@ import httpx
 from rich.console import Console
 
 from src.config import URLS
-from src.downloader import YandexBooksDownloader
+from .base import YandexBooksDownloader
 
 console = Console()
 

@@ -1,4 +1,5 @@
-"""Авторизация"""
+"""Authentication helpers."""
+import os
 from pathlib import Path
 from typing import Optional
 from rich.console import Console
@@ -9,7 +10,11 @@ console = Console()
 
 
 def get_auth_token() -> str:
-    """Получение токена авторизации"""
+    """Get the authentication token."""
+    env_token = os.getenv("YABOOK_AUTH_TOKEN", "").strip()
+    if env_token:
+        return env_token
+
     token_file = Path("token.txt")
     
     if token_file.exists():
@@ -37,7 +42,7 @@ def get_auth_token() -> str:
 
 
 def run_auth_webview() -> Optional[str]:
-    """Запуск окна авторизации для получения токена"""
+    """Open the authentication window and obtain a token."""
     try:
         import urllib.parse
         import webview

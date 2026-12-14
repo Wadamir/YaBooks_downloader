@@ -1,14 +1,14 @@
-"""Утилиты"""
+"""Shared utilities."""
 import re
 from pathlib import Path
 
 class SystemExitException(Exception):
-    """Исключение для выхода из программы"""
+    """Exception used to exit the application."""
     pass
 
 
 def sanitize_filename(name: str) -> str:
-    """Очистка имени файла от недопустимых символов с безопасной заменой"""
+    """Sanitize a filename and replace unsupported characters safely."""
     if not name:
         return "Unknown"
     replacements = {
@@ -29,10 +29,10 @@ def sanitize_filename(name: str) -> str:
 
 
 def format_series_position(position) -> str:
-    """Форматирует позицию книги в серии с ведущими нулями.
+    """Format a series position with leading zeroes.
 
-    Используется во всех загрузчиках (книги/аудиокниги/комиксы) вместо
-    того, чтобы каждый дублировал одну и ту же логику самостоятельно.
+    Used by all downloaders (books, audiobooks, and comics) to avoid duplicating
+    the same formatting logic.
     """
     try:
         pos_num = int(float(position))

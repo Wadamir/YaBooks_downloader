@@ -10,7 +10,7 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from rich.console import Console
 
 from src.config import BASE_URL, HEADERS, URLS, MYBOOKS_DIR, MAX_CONCURRENT_DOWNLOADS
-from src.utils import sanitize_filename, format_series_position
+from src.utils.utils import sanitize_filename, format_series_position
 
 console = Console()
 
@@ -54,9 +54,6 @@ class YandexBooksDownloader:
         if response.status_code == 401:
             console.print("\n[yellow]Токен истёк, требуется повторная авторизация[/yellow]")
             from src.auth import get_auth_token
-            token_file = Path("token.txt")
-            if token_file.exists():
-                token_file.unlink()
             new_token = await asyncio.to_thread(get_auth_token)
             if new_token:
                 HEADERS["auth-token"] = new_token

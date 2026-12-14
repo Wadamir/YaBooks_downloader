@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Загрузчик книг с Яндекс.Книги"""
+"""Downloader for Yandex Books."""
 import asyncio
 import os
 import re
@@ -17,12 +17,12 @@ from rich.table import Table
 
 from src.config import URLS, HEADERS, TITLE_MAX_LENGTH, MYBOOKS_DIR, DOWNLOAD_RETRY_ATTEMPTS, DOWNLOAD_RETRY_DELAY
 from src.auth import get_auth_token
-from src.downloader import YandexBooksDownloader
-from src.books import BooksDownloader
-from src.audiobooks import AudiobooksDownloader
-from src.comics import ComicsDownloader
-from src.progress import emit
-from src.utils import SystemExitException
+from src.downloaders.base import YandexBooksDownloader
+from src.downloaders.books import BooksDownloader
+from src.downloaders.audiobooks import AudiobooksDownloader
+from src.downloaders.comics import ComicsDownloader
+from src.utils.progress import emit
+from src.utils.utils import SystemExitException
 
 console = Console(
     file=sys.stderr
@@ -490,7 +490,7 @@ class YaBooksApp:
         elif url_arg:
             value = url_arg
         else:
-            console.print("[bold]Использование:[/bold] python YaBooks_downloader.py [ПАРАМЕТРЫ] [UUID или ССЫЛКА]\n")
+            console.print("[bold]Использование:[/bold] python main.py [ПАРАМЕТРЫ] [UUID или ССЫЛКА]\n")
             console.print("[bold]Параметры:[/bold]")
             console.print("  --max_bitrate    Загрузка аудиокниг в максимальном качестве")
             console.print("  --min_bitrate    Загрузка аудиокниг в минимальном качестве")
@@ -504,9 +504,9 @@ class YaBooksApp:
             console.print("  серию        https://books.yandrех.ru/series/UUID")
             console.print("  автора       https://books.yandex.ru/authors/UUID")
             console.print("\n[bold]Примеры:[/bold]")
-            console.print("  python YaBooks_downloader.py AbCd1234")
-            console.print("  python YaBooks_downloader.py --min_bitrate https://books.yandex.ru/audiobooks/AbCd1234")
-            console.print("  python YaBooks_downloader.py (интерактивный режим)\n")
+            console.print("  python main.py AbCd1234")
+            console.print("  python main.py --min_bitrate https://books.yandex.ru/audiobooks/AbCd1234")
+            console.print("  python main.py (интерактивный режим)\n")
             value = input("> ").strip()
             if not value:
                 return

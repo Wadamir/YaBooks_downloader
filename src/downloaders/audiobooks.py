@@ -12,9 +12,9 @@ import httpx
 from rich.console import Console
 
 from src.config import URLS
-from src.downloader import YandexBooksDownloader
-from src.progress import emit
-from src.utils import SystemExitException
+from .base import YandexBooksDownloader
+from ..utils.progress import emit
+from ..utils.utils import SystemExitException
 
 console = Console(file=sys.stderr if os.getenv("YABOOK_JSON_EVENTS") else sys.stdout)
 

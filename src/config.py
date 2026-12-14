@@ -1,17 +1,57 @@
+import os
 import random
 from pathlib import Path
+
+
+def _load_env_file() -> None:
+    project_dir = Path(__file__).resolve().parent.parent
+    candidates = (
+        Path.cwd() / ".env",
+        project_dir / ".env",
+        project_dir.parent / ".env",
+    )
+    for env_file in dict.fromkeys(candidates):
+        if not env_file.is_file():
+            continue
+        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                value = value[1:-1]
+            if key and key not in os.environ:
+                os.environ[key] = value
+        break
+
+
+def _env_int(name: str, default: int, minimum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)).strip())
+        return value if value >= minimum else default
+    except (AttributeError, ValueError):
+        return default
+
+
+_load_env_file()
 
 BASE_URL = "https://api.bookmate.yandex.net/api/v5"
 
 MYBOOKS_DIR = Path("MyBooks")
 
-MAX_CONCURRENT_DOWNLOADS = 3
-MAX_AUDIO_DOWNLOADS = 6
+MAX_CONCURRENT_DOWNLOADS = _env_int("YABOOK_MAX_CONCURRENT_DOWNLOADS", 3, 1)
+MAX_AUDIO_DOWNLOADS = _env_int("YABOOK_MAX_AUDIO_DOWNLOADS", 6, 1)
 
-DOWNLOAD_RETRY_ATTEMPTS = 3
-DOWNLOAD_RETRY_DELAY = 2
+DOWNLOAD_RETRY_ATTEMPTS = _env_int("YABOOK_DOWNLOAD_RETRY_ATTEMPTS", 3, 1)
+DOWNLOAD_RETRY_DELAY = _env_int("YABOOK_DOWNLOAD_RETRY_DELAY", 2, 0)
 
-TITLE_MAX_LENGTH = 60
+TITLE_MAX_LENGTH = _env_int("YABOOK_TITLE_MAX_LENGTH", 60, 3)
 
 UA = {
     1: "Samsung/Galaxy_A51 Android/12 Bookmate/6.66.0",
