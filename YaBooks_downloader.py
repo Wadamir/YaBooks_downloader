@@ -470,7 +470,10 @@ class YaBooksApp:
     async def run(self, url: Optional[str] = None):
         args = sys.argv[1:]
         url_arg = None
+        metadata_only = False
         for arg in args:
+            if arg == "--metadata-only":
+                metadata_only = True
             if arg == "--json-events":
                 os.environ["YABOOK_JSON_EVENTS"] = "1"
             if arg == "--max_bitrate":
@@ -521,6 +524,34 @@ class YaBooksApp:
         type_name_ru = RESOURCE_TYPE_NAMES_RU.get(content_type, content_type)
         console.print(f"[cyan]Определён тип: {type_name_ru}[/cyan]")
         emit("progress", stage="reading_info")
+
+        if metadata_only:
+            info, metadata = await self.downloader.get_resource_info(uuid, content_type)
+            if not self.downloader.check_availability(info, content_type):
+                emit("failed", error="Unavailable")
+                return
+            emit(
+                "metadata",
+                title=metadata.get("title"),
+                author=", ".join(metadata.get("authors") or []),
+                description=metadata.get("annotation"),
+                cover_url=metadata.get("cover_url"),
+                series=(
+                    (metadata.get("series_list") or [{}])[0].get("title")
+                    if metadata.get("series_list")
+                    else None
+                ),
+                publisher=(
+                    (metadata.get("publishers") or [None])[0]
+                    if metadata.get("publishers")
+                    else None
+                ),
+                isbn=metadata.get("isbn"),
+                genres=metadata.get("genres"),
+                year=metadata.get("publication_date"),
+                narrator=", ".join(metadata.get("narrators") or []),
+            )
+            return
         if self.bitrate_set:
             name = "максимальное" if self.downloader.bitrate_mode == "max_bit_rate" else "минимальное"
             console.print(f"[cyan]Качество аудио: {name}[/cyan]")
