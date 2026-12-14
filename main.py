@@ -92,12 +92,12 @@ async def run() -> int:
             app.downloader.bitrate_mode = "min_bit_rate"
             app.bitrate_set = True
 
-        await app.run(
+        status = await app.run(
             args.url,
             metadata_only=args.metadata_only,
             metadata_format=args.metadata_format,
         )
-        return 0
+        return status
     except (KeyboardInterrupt, asyncio.CancelledError):
         if json_events_enabled():
             emit("failed", error_code="cancelled", error="Download cancelled")

@@ -172,6 +172,8 @@ class YandexBooksDownloader:
                 raise DownloadError("Download access forbidden") from exc
             if exc.response.status_code == 429:
                 raise NetworkError("Too many requests") from exc
+            if 400 <= exc.response.status_code < 500:
+                raise DownloadError(str(exc)) from exc
             raise NetworkError(str(exc)) from exc
         except httpx.RequestError as exc:
             raise NetworkError(str(exc)) from exc
@@ -213,6 +215,8 @@ class YandexBooksDownloader:
                 raise DownloadError("Download access forbidden") from exc
             if exc.response.status_code == 429:
                 raise NetworkError("Too many requests") from exc
+            if 400 <= exc.response.status_code < 500:
+                raise DownloadError(str(exc)) from exc
             raise NetworkError(str(exc)) from exc
         except httpx.RequestError as exc:
             raise NetworkError(str(exc)) from exc
@@ -238,6 +242,8 @@ class YandexBooksDownloader:
                 raise DownloadError("Download access forbidden") from exc
             if exc.response.status_code == 429:
                 raise NetworkError("Too many requests") from exc
+            if 400 <= exc.response.status_code < 500:
+                raise DownloadError(str(exc)) from exc
             raise NetworkError(str(exc)) from exc
         except httpx.RequestError as exc:
             raise NetworkError(str(exc)) from exc

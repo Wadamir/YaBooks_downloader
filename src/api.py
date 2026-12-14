@@ -47,8 +47,13 @@ class YandexBooksApi:
 
     @staticmethod
     def _is_trusted_api_url(url: str) -> bool:
-        api_host = urlparse(BASE_URL).hostname
-        return urlparse(url).hostname == api_host
+        parsed = urlparse(url)
+        api = urlparse(BASE_URL)
+        return (
+            parsed.scheme.lower() == "https"
+            and parsed.hostname == api.hostname
+            and (parsed.port or 443) == (api.port or 443)
+        )
 
     async def get(self, url: str) -> dict:
         if self.client is None:
@@ -68,6 +73,9 @@ class YandexBooksApi:
                     if not location:
                         break
                     current_url = urljoin(str(response.url), location)
+                    current = urlparse(current_url)
+                    if current.scheme.lower() != "https":
+                        raise NetworkError("Redirect requires HTTPS")
                     continue
                 break
             else:
@@ -100,6 +108,16 @@ class YandexBooksApi:
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 raise ResourceNotFoundError(url) from exc
+            if exc.response.status_code == 401:
+                raise AuthenticationError("Authentication failed") from exc
+            if exc.response.status_code == 403:
+                raise DownloadError("API access forbidden") from exc
+            if exc.response.status_code == 429:
+                raise NetworkError("Too many requests") from exc
+            if 400 <= exc.response.status_code < 500:
+                raise DownloadError(str(exc)) from exc
+            if exc.response.status_code >= 500:
+                raise NetworkError(str(exc)) from exc
             raise NetworkError(str(exc)) from exc
         except httpx.RequestError as exc:
             raise NetworkError(str(exc)) from exc

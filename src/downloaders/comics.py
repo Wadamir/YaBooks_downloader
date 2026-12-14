@@ -1,3 +1,5 @@
+import os
+import tempfile
 import zipfile
 from pathlib import Path
 import httpx
@@ -78,8 +80,10 @@ class ComicsDownloader:
         
         cbz_path = Path(str(path) + ".cbz")
         path.parent.mkdir(parents=True, exist_ok=True)
-        
-        temp_path = path.parent / f"temp_{uuid}.cbz"
+
+        fd, temp_name = tempfile.mkstemp(prefix="download_", suffix=".cbz", dir=path.parent)
+        os.close(fd)
+        temp_path = Path(temp_name)
         try:
             await self.downloader.download_file(download_url, temp_path)
 

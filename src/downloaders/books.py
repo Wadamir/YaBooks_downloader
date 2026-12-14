@@ -112,8 +112,10 @@ class BooksDownloader:
             is_series_root=is_series_root,
         )
         path.parent.mkdir(parents=True, exist_ok=True)
-        
-        temp_path = path.parent / f"temp_{uuid}.epub"
+
+        fd, temp_name = tempfile.mkstemp(prefix="download_", suffix=".epub", dir=path.parent)
+        os.close(fd)
+        temp_path = Path(temp_name)
         try:
             content_url = URLS["book_content"].format(uuid=uuid)
             if verbose:

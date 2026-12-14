@@ -106,6 +106,7 @@ class YaBooksApp:
         )
         self.bitrate_set = False
         self.ffmpeg_available = False
+        self.batch_failed = False
 
     def progress_callback(
         self,
@@ -383,6 +384,8 @@ class YaBooksApp:
         results = [task.result() for task in tasks]
         succeeded = sum(ok for ok, _ in results)
         failed = [title for ok, title in results if not ok]
+        if failed:
+            self.batch_failed = True
         return succeeded, failed
 
     @staticmethod
@@ -596,7 +599,8 @@ class YaBooksApp:
         *,
         metadata_only: bool = False,
         metadata_format: str = "json",
-    ):
+    ) -> int:
+        self.batch_failed = False
         if url:
             value = url
         else:
@@ -622,7 +626,7 @@ class YaBooksApp:
             console.print(f"  python main.py ({t('main.interactive')})\n")
             value = input("> ").strip()
             if not value:
-                return
+                return 0
 
         content_type, uuid = self.parse_input_url(value)
         if not uuid:
@@ -644,7 +648,7 @@ class YaBooksApp:
                 console.print(f"[red]{t('main.resource_type_not_found')}[/red]")
                 raise ResourceNotFoundError(value)
             self.print_metadata(metadata, metadata_format)
-            return
+            return 0
 
         type_name = RESOURCE_TYPE_NAMES.get(content_type, content_type)
         console.print(f"[cyan]{t('main.type_detected')}: {type_name}[/cyan]")
@@ -664,6 +668,7 @@ class YaBooksApp:
                 raise ResourceUnavailableError(content_type)
         except SystemExitException:
             console.print(f"[yellow]{t('exit')}...[/yellow]")
+        return 1 if self.batch_failed else 0
 
 
 async def main():

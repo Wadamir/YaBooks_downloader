@@ -18,7 +18,7 @@ from .base import YandexBooksDownloader
 from ..utils.progress import console_output_file, emit
 from ..utils.utils import SystemExitException
 from ..i18n import t
-from ..errors import ChapterDownloadFailed, DownloadError, ResourceUnavailableError
+from ..errors import ChapterDownloadFailed, DownloadError, NetworkError, ResourceUnavailableError
 from ..stages import DownloadStage
 
 console = Console(file=console_output_file())
@@ -130,8 +130,7 @@ class AudiobooksDownloader:
         if cover_url:
             cover_data = await self.downloader.download_file_content(cover_url)
         
-        temp_dir = path.parent / f"temp_{uuid}"
-        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_dir = Path(tempfile.mkdtemp(prefix="chapters_", dir=path.parent))
 
         authors = metadata.get("authors") or []
         narrators = metadata.get("narrators") or []
@@ -170,6 +169,7 @@ class AudiobooksDownloader:
         audio_files, successful_chapters = await self._download_chapters(chapters_info, temp_dir, context)
         
         if not audio_files:
+            shutil.rmtree(temp_dir, ignore_errors=True)
             emit(
                 "download_lifecycle",
                 kind="audiobook",
@@ -185,9 +185,10 @@ class AudiobooksDownloader:
         console.print(f"   [cyan]{t('audio.merging')}[/cyan]")
         if context is not None:
             context.on_progress(DownloadStage.MERGING)
-        success = await self.merge_chapters(audio_files, successful_chapters, m4b_path, cover_data, metadata)
-        
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        try:
+            success = await self.merge_chapters(audio_files, successful_chapters, m4b_path, cover_data, metadata)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
         
         if success and m4b_path.exists():
             file_size = m4b_path.stat().st_size
@@ -260,7 +261,7 @@ class AudiobooksDownloader:
                     chapter=chapter["title"],
                     bytes=0,
                 )
-                for attempt in range(1, 3):
+                for attempt in range(1, 4):
                     try:
                         download_stats = await self.downloader.download_file_sequential(
                             chapter["url"],
@@ -277,6 +278,8 @@ class AudiobooksDownloader:
                             break
                     except Exception as e:
                         last_error = e
+                        if not isinstance(e, (NetworkError, asyncio.TimeoutError)):
+                            break
                         part_file = chapter_file.with_suffix(chapter_file.suffix + ".part")
                         if part_file.exists():
                             account_chapter_bytes(part_file.stat().st_size)
@@ -428,6 +431,11 @@ class AudiobooksDownloader:
                 process.kill()
                 await process.communicate()
             raise DownloadError(f"Could not read audio duration: timed out: {path}")
+        except asyncio.CancelledError:
+            if "process" in locals() and process.returncode is None:
+                process.kill()
+                await process.communicate()
+            raise
         except Exception:
             raise DownloadError(f"Could not read audio duration: {path}")
 

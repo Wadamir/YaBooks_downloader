@@ -10,6 +10,7 @@ import httpx
 from src.api import YandexBooksApi
 from src.downloaders.base import YandexBooksDownloader
 from src.errors import DownloadError
+from src.application import YaBooksApp
 from src.utils.utils import format_series_position, sanitize_filename
 
 
@@ -99,6 +100,77 @@ class SecurityFixTests(unittest.TestCase):
                 self.assertEqual(calls, 1)
             finally:
                 await api.close()
+
+        asyncio.run(run())
+
+    def test_bad_request_is_permanent_error(self):
+        async def run():
+            calls = 0
+
+            def handler(request: httpx.Request) -> httpx.Response:
+                nonlocal calls
+                calls += 1
+                return httpx.Response(400, request=request)
+
+            api = YandexBooksApi()
+            api.token = "secret"
+            api.client = httpx.AsyncClient(
+                transport=httpx.MockTransport(handler),
+                follow_redirects=False,
+            )
+            try:
+                with self.assertRaises(DownloadError):
+                    await api.get("https://api.bookmate.yandex.net/api/v5/test")
+                self.assertEqual(calls, 1)
+            finally:
+                await api.close()
+
+        asyncio.run(run())
+
+    def test_http_redirect_is_rejected(self):
+        async def run():
+            def handler(request: httpx.Request) -> httpx.Response:
+                if request.url.host == "api.bookmate.yandex.net":
+                    return httpx.Response(
+                        302,
+                        headers={"location": "http://api.bookmate.yandex.net/file"},
+                        request=request,
+                    )
+                raise AssertionError("HTTP redirect should not be requested")
+
+            api = YandexBooksApi()
+            api.token = "secret"
+            api.client = httpx.AsyncClient(
+                transport=httpx.MockTransport(handler),
+                follow_redirects=False,
+            )
+            try:
+                with self.assertRaises(Exception):
+                    await api.get("https://api.bookmate.yandex.net/api/v5/test")
+            finally:
+                await api.close()
+
+        asyncio.run(run())
+
+    def test_batch_failure_is_recorded_for_cli_status(self):
+        async def run():
+            items = [
+                {"uuid": "1", "title": "One"},
+                {"uuid": "2", "title": "Two"},
+                {"uuid": "3", "title": "Three"},
+            ]
+
+            async def download_resource(resource, content_type):
+                return resource["uuid"] != "2"
+
+            with tempfile.TemporaryDirectory() as directory:
+                with mock.patch("src.application.MYBOOKS_DIR", Path(directory)):
+                    app = YaBooksApp()
+                    app.download_resource = download_resource
+                    succeeded, failed = await app._download_batch(items, "book", "books")
+                    self.assertEqual(succeeded, 2)
+                    self.assertEqual(failed, ["Two"])
+                    self.assertTrue(app.batch_failed)
 
         asyncio.run(run())
 
