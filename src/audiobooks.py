@@ -207,6 +207,7 @@ class AudiobooksDownloader:
         
         console.print("   [cyan]Объединение глав в M4B...[/cyan]")
         emit("progress", stage="merging_audiobook")
+        emit("merge_started", chapters=len(audio_files))
         success = await self.merge_chapters(audio_files, successful_chapters, m4b_path, cover_data, metadata)
         
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -232,6 +233,11 @@ class AudiobooksDownloader:
                 chapter_file = temp_dir / f"Глава_{chapter_num:02d}.m4a"
                 result = None
                 last_error = None
+                emit(
+                    "chapter_started",
+                    chapter=chapter["title"],
+                    number=chapter["number"],
+                )
                 for attempt in range(1, 3):
                     try:
                         await self.downloader.download_file_sequential(chapter["url"], chapter_file)
@@ -243,6 +249,13 @@ class AudiobooksDownloader:
                         if attempt == 1:
                             console.print(
                                 f"\n   [yellow]Повтор скачивания {chapter['title']}...[/yellow]"
+                            )
+                            emit(
+                                "chapter_retry",
+                                chapter=chapter["title"],
+                                number=chapter["number"],
+                                attempt=attempt + 1,
+                                error=str(e),
                             )
                 if result is None:
                     console.print(
@@ -258,6 +271,12 @@ class AudiobooksDownloader:
                     done_count += 1
                     console.print(f"   [dim]Скачано глав: {done_count}/{total}[/dim]", end='\r')
                     emit("progress", stage="downloading_chapters", done=done_count, total=total)
+                    emit(
+                        "chapter_completed",
+                        chapter=chapter["title"],
+                        number=chapter["number"],
+                        bytes=chapter_file.stat().st_size,
+                    )
                 return result
 
         results = await asyncio.gather(*[_download_one(c) for c in chapters_info])
@@ -425,6 +444,11 @@ class AudiobooksDownloader:
                 if output_path.exists():
                     output_path.unlink()
                 temp_output.rename(output_path)
+                emit(
+                    "merge_completed",
+                    file_path=str(output_path.resolve()),
+                    size_bytes=output_path.stat().st_size,
+                )
                 return True
             else:
                 return False

@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -14,6 +15,10 @@ def json_events_enabled() -> bool:
 def emit(event: str, **data: Any) -> None:
     if not json_events_enabled():
         return
-    payload = {"event": event, **data}
+    payload = {
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "event": event,
+        **data,
+    }
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
