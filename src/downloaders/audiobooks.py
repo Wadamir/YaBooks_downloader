@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Tuple
@@ -420,8 +421,13 @@ class AudiobooksDownloader:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            stdout, _ = await process.communicate()
+            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=FFMPEG_TIMEOUT)
             return float(stdout.decode().strip())
+        except asyncio.TimeoutError:
+            if "process" in locals() and process.returncode is None:
+                process.kill()
+                await process.communicate()
+            raise DownloadError(f"Could not read audio duration: timed out: {path}")
         except Exception:
             raise DownloadError(f"Could not read audio duration: {path}")
 
@@ -443,8 +449,7 @@ class AudiobooksDownloader:
             status="start",
             chapters=len(audio_files),
         )
-        temp_dir = output_path.parent / "merge_temp"
-        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_dir = Path(tempfile.mkdtemp(prefix="merge_", dir=output_path.parent))
         
         filelist_path = temp_dir / "chapters_list.txt"
         chapters_metadata_path = temp_dir / "chapters_metadata.txt"

@@ -6,7 +6,6 @@ from urllib.parse import urljoin
 
 import aiofiles
 import httpx
-from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 from rich.console import Console
 
 from src.config import (
@@ -25,27 +24,16 @@ from src.config import (
 from src.utils.utils import sanitize_filename, format_series_position
 from src.i18n import t
 from src.errors import (
+    AuthenticationError,
     DownloadError,
     NetworkError,
     ResourceNotFoundError,
-    YabooksError,
 )
 
 from src.utils.progress import console_output_file, emit
 from src.api import YandexBooksApi
 
 console = Console(file=console_output_file())
-
-
-def _should_retry_exception(exc: BaseException) -> bool:
-    if isinstance(exc, NetworkError):
-        return True
-    if isinstance(exc, YabooksError):
-        return False
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        return status in {408, 429} or status >= 500
-    return False
 
 
 class YandexBooksDownloader:
@@ -69,12 +57,6 @@ class YandexBooksDownloader:
             raise NetworkError("HTTP client is not initialized")
         return self.client
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=1, max=5),
-        retry=retry_if_exception(_should_retry_exception),
-        reraise=True,
-    )
     async def api_get(self, url: str) -> dict:
         return await self.api.get(url)
 
@@ -184,6 +166,12 @@ class YandexBooksDownloader:
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 raise ResourceNotFoundError(url) from exc
+            if exc.response.status_code == 401:
+                raise AuthenticationError("Authentication failed") from exc
+            if exc.response.status_code == 403:
+                raise DownloadError("Download access forbidden") from exc
+            if exc.response.status_code == 429:
+                raise NetworkError("Too many requests") from exc
             raise NetworkError(str(exc)) from exc
         except httpx.RequestError as exc:
             raise NetworkError(str(exc)) from exc
@@ -219,6 +207,12 @@ class YandexBooksDownloader:
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 raise ResourceNotFoundError(url) from exc
+            if exc.response.status_code == 401:
+                raise AuthenticationError("Authentication failed") from exc
+            if exc.response.status_code == 403:
+                raise DownloadError("Download access forbidden") from exc
+            if exc.response.status_code == 429:
+                raise NetworkError("Too many requests") from exc
             raise NetworkError(str(exc)) from exc
         except httpx.RequestError as exc:
             raise NetworkError(str(exc)) from exc
@@ -238,6 +232,12 @@ class YandexBooksDownloader:
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 raise ResourceNotFoundError(url) from exc
+            if exc.response.status_code == 401:
+                raise AuthenticationError("Authentication failed") from exc
+            if exc.response.status_code == 403:
+                raise DownloadError("Download access forbidden") from exc
+            if exc.response.status_code == 429:
+                raise NetworkError("Too many requests") from exc
             raise NetworkError(str(exc)) from exc
         except httpx.RequestError as exc:
             raise NetworkError(str(exc)) from exc
@@ -309,13 +309,25 @@ class YandexBooksDownloader:
             base_filename = f"{series_position} - {title}" if (is_series_root and series_position) else title
 
         if not ext:
-            return base / base_filename
+            candidate = (base / base_filename).resolve()
+            library_root = MYBOOKS_DIR.resolve()
+            try:
+                candidate.relative_to(library_root)
+            except ValueError as exc:
+                raise DownloadError("Resolved download path is outside the library directory") from exc
+            return candidate
 
         edition = 1
         while True:
             filename = base_filename if edition == 1 else f"{base_filename} ({t('edition')} {edition})"
             candidate_base = base / filename
             final_file = Path(f"{candidate_base}{ext}")
+            resolved_candidate = final_file.resolve()
+            library_root = MYBOOKS_DIR.resolve()
+            try:
+                resolved_candidate.relative_to(library_root)
+            except ValueError as exc:
+                raise DownloadError("Resolved download path is outside the library directory") from exc
 
             recorded_uuid = self.downloaded_edition_uuids.get(final_file)
             if recorded_uuid == resource_uuid:

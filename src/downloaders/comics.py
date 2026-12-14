@@ -1,3 +1,4 @@
+import zipfile
 from pathlib import Path
 import httpx
 from rich.console import Console
@@ -81,6 +82,9 @@ class ComicsDownloader:
         temp_path = path.parent / f"temp_{uuid}.cbz"
         try:
             await self.downloader.download_file(download_url, temp_path)
+
+            if not temp_path.exists() or temp_path.stat().st_size == 0 or not zipfile.is_zipfile(temp_path):
+                raise DownloadError(t("comics.download_error"))
             
             if temp_path.exists():
                 if temp_path != cbz_path:

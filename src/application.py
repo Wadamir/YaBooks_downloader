@@ -43,6 +43,7 @@ from src.errors import (
     FFmpegNotAvailableError,
     ResourceNotFoundError,
     ResourceUnavailableError,
+    YabooksError,
 )
 from src.stages import DownloadStage
 
@@ -575,8 +576,19 @@ class YaBooksApp:
                 )
             return await self._download_once(resource, content_type, download_context)
 
-        result = await self.engine.download(context, operation)
-        return result.success
+        try:
+            result = await self.engine.download(context, operation)
+            return result.success
+        except asyncio.CancelledError:
+            raise
+        except YabooksError as exc:
+            title = resource.get("title", t("unknown"))
+            console.print(f"\n[red]{title}: {exc}[/red]")
+            return False
+        except Exception as exc:
+            title = resource.get("title", t("unknown"))
+            console.print(f"\n[red]{title}: {exc}[/red]")
+            return False
 
     async def run(
         self,

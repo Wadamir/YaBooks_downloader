@@ -1,7 +1,7 @@
 import os
+import zipfile
 import asyncio
 import tempfile
-import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Optional
@@ -121,6 +121,10 @@ class BooksDownloader:
             await self.downloader.download_file(content_url, temp_path)
             
             if not temp_path.exists():
+                if verbose:
+                    console.print(f"[red]{t('books.download_error')}[/red]")
+                raise DownloadError(t("books.download_error"))
+            if temp_path.stat().st_size == 0 or not zipfile.is_zipfile(temp_path):
                 if verbose:
                     console.print(f"[red]{t('books.download_error')}[/red]")
                 raise DownloadError(t("books.download_error"))

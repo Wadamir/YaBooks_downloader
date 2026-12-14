@@ -1,7 +1,8 @@
 """HTTP API transport for Yandex Books."""
 
+from urllib.parse import urljoin, urlparse
+
 import httpx
-from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from src.config import (
     BASE_URL,
@@ -11,20 +12,11 @@ from src.config import (
     MAX_KEEPALIVE_CONNECTIONS,
 )
 from src.errors import (
+    AuthenticationError,
+    DownloadError,
     NetworkError,
     ResourceNotFoundError,
-    YabooksError,
 )
-
-
-def _should_retry(exc: BaseException) -> bool:
-    if isinstance(exc, NetworkError):
-        return True
-    if isinstance(exc, YabooksError):
-        return False
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code in {408, 429} or exc.response.status_code >= 500
-    return False
 
 
 class YandexBooksApi:
@@ -32,15 +24,17 @@ class YandexBooksApi:
 
     def __init__(self) -> None:
         self.client: httpx.AsyncClient | None = None
+        self.token = ""
 
     async def initialize(self, token: str) -> None:
+        self.token = token
         HEADERS["auth-token"] = token
         self.client = httpx.AsyncClient(
-            headers=HEADERS,
+            headers={key: value for key, value in HEADERS.items() if key != "auth-token"},
             timeout=httpx.Timeout(HTTP_TIMEOUT),
-            follow_redirects=True,
+            follow_redirects=False,
             http2=True,
-            verify=False,
+            verify=True,
             limits=httpx.Limits(
                 max_connections=MAX_HTTP_CONNECTIONS,
                 max_keepalive_connections=MAX_KEEPALIVE_CONNECTIONS,
@@ -51,30 +45,56 @@ class YandexBooksApi:
         if self.client is not None:
             await self.client.aclose()
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=1, max=5),
-        retry=retry_if_exception(_should_retry),
-        reraise=True,
-    )
+    @staticmethod
+    def _is_trusted_api_url(url: str) -> bool:
+        api_host = urlparse(BASE_URL).hostname
+        return urlparse(url).hostname == api_host
+
     async def get(self, url: str) -> dict:
         if self.client is None:
             raise NetworkError("API client is not initialized")
 
         try:
-            response = await self.client.get(url)
+            current_url = url
+            response = None
+            for _ in range(5):
+                headers = {}
+                if self._is_trusted_api_url(current_url):
+                    headers["auth-token"] = self.token
+                response = await self.client.get(current_url, headers=headers)
+
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("location")
+                    if not location:
+                        break
+                    current_url = urljoin(str(response.url), location)
+                    continue
+                break
+            else:
+                raise NetworkError("Too many redirects")
+
             if response.status_code == 401:
                 from src.auth import get_auth_token_async
 
+                old_token = self.token
                 new_token = await get_auth_token_async()
-                if new_token:
-                    HEADERS["auth-token"] = new_token
-                    self.client.headers["auth-token"] = new_token
-                    response = await self.client.get(url)
+                if not new_token or new_token == old_token:
+                    raise AuthenticationError("Authentication token is missing or unchanged")
+                self.token = new_token
+                HEADERS["auth-token"] = new_token
+
+                headers = {}
+                if self._is_trusted_api_url(current_url):
+                    headers["auth-token"] = new_token
+                response = await self.client.get(current_url, headers=headers)
             if response.status_code == 404:
                 raise ResourceNotFoundError(url)
             if response.status_code == 429:
                 raise NetworkError("Too many requests")
+            if response.status_code == 403:
+                raise DownloadError("API access forbidden")
+            if response.status_code == 401:
+                raise AuthenticationError("Authentication failed")
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as exc:
