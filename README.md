@@ -1,4 +1,29 @@
 # Yandex Books downloader
+
+## JSON progress events
+
+Use `--json-events` or set `YABOOK_JSON_EVENTS=1` for a machine-readable
+line-oriented protocol. JSON lines are written to stdout; human-readable
+Rich output is written to stderr.
+
+Example events:
+
+```json
+{"event":"progress","stage":"reading_info"}
+{"event":"progress","stage":"downloading_chapters","done":12,"total":40}
+{"event":"progress","stage":"merging_audiobook"}
+{"event":"completed","file_path":"/app/MyBooks/Author/Book.m4b","size_bytes":123456}
+{"event":"failed","error":"Could not create M4B file"}
+```
+
+Docker build and run:
+
+```bash
+docker build -t yabook-downloader .
+docker run --rm -v /opt/yabook:/app -v /opt/yabook/token.txt:/app/token.txt \
+  yabook-downloader --json-events --min_bitrate \
+  https://books.yandex.ru/audiobooks/UUID
+```
 ## Инструкция по установке среды запуска скрипта (для Windows):
 1. Предлагаю к использованию UV — сверхбыстрый менеджер Python от компании Astral.  
 Установка из PowerShell: *powershell -c "irm https://astral.sh/uv/install.ps1 | iex"*

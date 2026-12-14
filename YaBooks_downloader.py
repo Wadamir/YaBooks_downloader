@@ -21,9 +21,14 @@ from src.downloader import YandexBooksDownloader
 from src.books import BooksDownloader
 from src.audiobooks import AudiobooksDownloader
 from src.comics import ComicsDownloader
+from src.progress import emit
 from src.utils import SystemExitException
 
-console = Console()
+console = Console(
+    file=sys.stderr
+    if os.getenv("YABOOK_JSON_EVENTS") or "--json-events" in sys.argv
+    else sys.stdout
+)
 
 TYPE_NAMES_ICON = {"book": "📚 EPUB", "audiobook": "🎧 Аудиокниги", "comicbook": "🎨 Комиксы"}
 CONTENT_TYPE_LABELS = {"book": "Книга", "audiobook": "Аудиокнига", "comicbook": "Комикс"}
@@ -466,6 +471,8 @@ class YaBooksApp:
         args = sys.argv[1:]
         url_arg = None
         for arg in args:
+            if arg == "--json-events":
+                os.environ["YABOOK_JSON_EVENTS"] = "1"
             if arg == "--max_bitrate":
                 self.downloader.bitrate_mode = "max_bit_rate"
                 self.bitrate_set = True
@@ -513,6 +520,7 @@ class YaBooksApp:
 
         type_name_ru = RESOURCE_TYPE_NAMES_RU.get(content_type, content_type)
         console.print(f"[cyan]Определён тип: {type_name_ru}[/cyan]")
+        emit("progress", stage="reading_info")
         if self.bitrate_set:
             name = "максимальное" if self.downloader.bitrate_mode == "max_bit_rate" else "минимальное"
             console.print(f"[cyan]Качество аудио: {name}[/cyan]")

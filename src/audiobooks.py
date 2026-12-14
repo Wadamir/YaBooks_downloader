@@ -1,6 +1,8 @@
 import asyncio
+import os
 import re
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Tuple
@@ -11,9 +13,10 @@ from rich.console import Console
 
 from src.config import URLS
 from src.downloader import YandexBooksDownloader
+from src.progress import emit
 from src.utils import SystemExitException
 
-console = Console()
+console = Console(file=sys.stderr if os.getenv("YABOOK_JSON_EVENTS") else sys.stdout)
 
 
 class AudiobooksDownloader:
@@ -158,18 +161,39 @@ class AudiobooksDownloader:
         
         temp_dir = path.parent / f"temp_{uuid}"
         temp_dir.mkdir(parents=True, exist_ok=True)
+
+        authors = metadata.get("authors") or []
+        narrators = metadata.get("narrators") or []
+        emit(
+            "metadata",
+            title=metadata.get("title") or title,
+            author=", ".join(authors) if authors else None,
+            description=metadata.get("annotation"),
+            cover_url=cover_url,
+            series=(metadata.get("series_list") or [{}])[0].get("title")
+            if metadata.get("series_list")
+            else None,
+            publisher=(metadata.get("publishers") or [None])[0],
+            isbn=metadata.get("isbn"),
+            genres=metadata.get("genres"),
+            year=self._extract_year(metadata.get("publication_date")),
+            narrator=", ".join(narrators) if narrators else None,
+        )
         
         if not verbose:
             console.print()
         console.print(f"   [cyan]Скачивание глав ({len(chapters_info)} шт.)...[/cyan]")
+        emit("progress", stage="downloading_chapters", done=0, total=len(chapters_info))
         audio_files, successful_chapters = await self._download_chapters(chapters_info, temp_dir)
         
         if not audio_files:
             console.print("\n   [red]Не удалось скачать ни одной главы[/red]")
+            emit("failed", error="No chapters could be downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
             return False
         
         console.print("   [cyan]Объединение глав в M4B...[/cyan]")
+        emit("progress", stage="merging_audiobook")
         success = await self.merge_chapters(audio_files, successful_chapters, m4b_path, cover_data, metadata)
         
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -177,9 +201,11 @@ class AudiobooksDownloader:
         if success and m4b_path.exists():
             file_size = m4b_path.stat().st_size
             console.print(f"[green]Аудиокнига загружена   ✓   ({file_size / 1024 / 1024:.1f} МБ)[/green]")
+            emit("completed", file_path=str(m4b_path.resolve()), size_bytes=file_size)
             return True
         else:
             console.print("\n   [red]Не удалось создать M4B файл[/red]")
+            emit("failed", error="Could not create M4B file")
             return False
 
     async def _download_chapters(self, chapters_info: List[dict], temp_dir: Path) -> Tuple[List[Path], List[dict]]:
@@ -200,6 +226,7 @@ class AudiobooksDownloader:
                     console.print(f"\n   [yellow]Ошибка скачивания {chapter['title']}:[/yellow] {e}")
                 done_count += 1
                 console.print(f"   [dim]Скачано глав: {done_count}/{total}[/dim]", end='\r')
+                emit("progress", stage="downloading_chapters", done=done_count, total=total)
                 return result
 
         results = await asyncio.gather(*[_download_one(c) for c in chapters_info])
