@@ -5,6 +5,7 @@ from typing import Any
 
 from .context import DownloadContext, DownloadResult
 from .errors import (
+    ChapterDownloadFailed,
     DownloadError,
     NetworkError,
     YabooksError,
@@ -67,6 +68,11 @@ class DownloadEngine:
                     except asyncio.CancelledError:
                         context.cancelled.set()
                         raise
+                    except ChapterDownloadFailed as exc:
+                        if isinstance(exc.cause, NetworkError):
+                            last_error = exc
+                        else:
+                            raise
                     except NetworkError as exc:
                         last_error = exc
                     except YabooksError:

@@ -227,15 +227,25 @@ class AudiobooksDownloader:
         done_count = 0
         download_started_at = asyncio.get_running_loop().time()
         downloaded_bytes = 0
+        failed_exceptions = {}
 
         async def _download_one(chapter: dict):
             nonlocal done_count
             nonlocal downloaded_bytes
+            nonlocal failed_exceptions
             async with self.downloader.download_semaphore:
                 chapter_num = chapter["number"]
                 chapter_file = temp_dir / f"{t('chapter_prefix')}_{chapter_num:02d}.m4a"
+                chapter_downloaded_bytes = 0
                 result = None
                 last_error = None
+
+                def account_chapter_bytes(size: int) -> None:
+                    nonlocal downloaded_bytes, chapter_downloaded_bytes
+                    size = max(int(size), 0)
+                    downloaded_bytes += size - chapter_downloaded_bytes
+                    chapter_downloaded_bytes = size
+
                 emit(
                     "chapter_started",
                     number=chapter_num,
@@ -257,8 +267,8 @@ class AudiobooksDownloader:
                         )
                         if chapter_file.exists() and chapter_file.stat().st_size > 0:
                             result = (chapter_file, chapter)
+                            account_chapter_bytes(chapter_file.stat().st_size)
                             if isinstance(download_stats, dict):
-                                downloaded_bytes += int(download_stats["bytes"])
                                 elapsed = max(
                                     asyncio.get_running_loop().time() - download_started_at,
                                     0.001,
@@ -268,19 +278,21 @@ class AudiobooksDownloader:
                         last_error = e
                         part_file = chapter_file.with_suffix(chapter_file.suffix + ".part")
                         if part_file.exists():
-                            downloaded_bytes += part_file.stat().st_size
-                            if context is not None:
-                                context.downloaded_bytes = downloaded_bytes
-                                context.on_progress(
-                                    DownloadStage.DOWNLOADING,
-                                    {
-                                        "done": done_count,
-                                        "total": total,
-                                        "downloaded_bytes": downloaded_bytes,
-                                        "percent": round(done_count / total * 100.0, 2),
-                                        "eta_seconds": None,
-                                    },
-                                )
+                            account_chapter_bytes(part_file.stat().st_size)
+                        else:
+                            account_chapter_bytes(0)
+                        if context is not None:
+                            context.downloaded_bytes = downloaded_bytes
+                            context.on_progress(
+                                DownloadStage.DOWNLOADING,
+                                {
+                                    "done": done_count,
+                                    "total": total,
+                                    "downloaded_bytes": downloaded_bytes,
+                                    "percent": round(done_count / total * 100.0, 2),
+                                    "eta_seconds": None,
+                                },
+                            )
                         if attempt < 3:
                             emit(
                                 "chapter_retry",
@@ -313,12 +325,12 @@ class AudiobooksDownloader:
                         success=False,
                         bytes=0,
                     )
+                    failed_exceptions[chapter_num] = error
                     return None, {
                         "chapter": chapter,
                         "number": chapter["number"],
                         "title": chapter["title"],
                         "error": str(error),
-                        "exception": error,
                         "total": total,
                     }
                 else:
@@ -382,7 +394,8 @@ class AudiobooksDownloader:
         failed_chapters = [r[1] for r in results if r and r[0] is None]
 
         if failed_chapters:
-            first_failure = failed_chapters[0]["exception"]
+            first_chapter_number = failed_chapters[0]["number"]
+            first_failure = failed_exceptions[first_chapter_number]
             error = ChapterDownloadFailed(failed_chapters, first_failure)
             console.print(
                 f"\n   [red]{error}[/red]"

@@ -14,7 +14,6 @@ class DownloadProgress(TypedDict, total=False):
     done: int
     total: int
     downloaded_bytes: NotRequired[int]
-    total_bytes: NotRequired[int]
     percent: float
     eta_seconds: NotRequired[float | None]
     description: NotRequired[str | None]
