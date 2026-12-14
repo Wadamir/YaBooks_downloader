@@ -19,17 +19,6 @@ class JsonConsoleOutput(TextIOBase):
         super().__init__()
         self._buffer = ""
 
-    @staticmethod
-    def _level(message: str) -> str:
-        lowered = message.lower()
-        error_markers = ("error", "ошиб", "failed", "не удалось", "скipped", "пропуск", "timeout", "таймаут")
-        warning_markers = ("warning", "warn", "предупреж", "retry", "повтор", "exit", "останов")
-        if any(marker in lowered for marker in error_markers):
-            return "error"
-        if any(marker in lowered for marker in warning_markers):
-            return "warning"
-        return "info"
-
     def write(self, text: str) -> int:
         if not text:
             return 0
@@ -40,7 +29,7 @@ class JsonConsoleOutput(TextIOBase):
         message = self._buffer.strip()
         self._buffer = ""
         if message:
-            emit("console", level=self._level(message), message=message)
+            emit("console", level="info", message=message)
 
     def isatty(self) -> bool:
         return False
