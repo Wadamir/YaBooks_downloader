@@ -225,9 +225,12 @@ class AudiobooksDownloader:
     async def _download_chapters(self, chapters_info: List[dict], temp_dir: Path) -> Tuple[List[Path], List[dict]]:
         total = len(chapters_info)
         done_count = 0
+        download_started_at = asyncio.get_running_loop().time()
+        downloaded_bytes = 0
 
         async def _download_one(chapter: dict):
             nonlocal done_count
+            nonlocal downloaded_bytes
             async with self.downloader.download_semaphore:
                 chapter_num = chapter["number"]
                 chapter_file = temp_dir / f"Глава_{chapter_num:02d}.m4a"
@@ -240,9 +243,37 @@ class AudiobooksDownloader:
                 )
                 for attempt in range(1, 3):
                     try:
-                        await self.downloader.download_file_sequential(chapter["url"], chapter_file)
+                        download_stats = await self.downloader.download_file_sequential(
+                            chapter["url"],
+                            chapter_file,
+                        )
                         if chapter_file.exists() and chapter_file.stat().st_size > 0:
                             result = (chapter_file, chapter)
+                            if isinstance(download_stats, dict):
+                                downloaded_bytes += int(download_stats["bytes"])
+                                elapsed = max(
+                                    asyncio.get_running_loop().time() - download_started_at,
+                                    0.001,
+                                )
+                                emit(
+                                    "chapter_speed",
+                                    chapter=chapter["title"],
+                                    number=chapter["number"],
+                                    bytes=download_stats["bytes"],
+                                    elapsed_seconds=round(download_stats["elapsed_seconds"], 2),
+                                    bytes_per_second=round(download_stats["bytes_per_second"]),
+                                    megabytes_per_second=round(
+                                        download_stats["bytes_per_second"] / 1024 / 1024,
+                                        3,
+                                    ),
+                                    total_bytes=downloaded_bytes,
+                                    average_bytes_per_second=round(downloaded_bytes / elapsed),
+                                    average_megabytes_per_second=round(
+                                        downloaded_bytes / elapsed / 1024 / 1024,
+                                        3,
+                                    ),
+                                    elapsed_seconds_total=round(elapsed, 2),
+                                )
                             break
                     except Exception as e:
                         last_error = e

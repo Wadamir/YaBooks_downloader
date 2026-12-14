@@ -1,4 +1,5 @@
 import asyncio
+import time
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 from urllib.parse import urljoin
@@ -174,15 +175,23 @@ class YandexBooksDownloader:
         filepath.parent.mkdir(parents=True, exist_ok=True)
         if filepath.exists() and filepath.stat().st_size > 0:
             return
-
         temp_path = filepath.with_suffix(filepath.suffix + ".part")
+        started_at = time.monotonic()
+        downloaded_bytes = 0
         try:
             async with self.client.stream("GET", url) as response:
                 response.raise_for_status()
                 async with aiofiles.open(temp_path, "wb") as f:
                     async for chunk in response.aiter_bytes(chunk_size):
                         await f.write(chunk)
+                        downloaded_bytes += len(chunk)
+            elapsed = max(time.monotonic() - started_at, 0.001)
             temp_path.replace(filepath)
+            return {
+                "bytes": downloaded_bytes,
+                "elapsed_seconds": elapsed,
+                "bytes_per_second": downloaded_bytes / elapsed,
+            }
         except Exception as e:
             if temp_path.exists():
                 temp_path.unlink()
