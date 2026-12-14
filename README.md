@@ -24,6 +24,18 @@ docker run --rm -v /opt/yabook:/app -v /opt/yabook/token.txt:/app/token.txt \
   yabook-downloader --json-events --min_bitrate \
   https://books.yandex.ru/audiobooks/UUID
 ```
+
+Docker Compose (run from the directory containing `docker-compose.yml`):
+
+```bash
+docker compose build
+docker compose run --rm yabooks --json-events --min_bitrate \
+  https://books.yandex.ru/audiobooks/UUID
+```
+
+FFmpeg and ffprobe are installed inside the image. The download folder is
+mounted at `YaBooks_downloader/MyBooks`, and `YaBooks_downloader/token.txt`
+is used as the authorization token file.
 ## Инструкция по установке среды запуска скрипта (для Windows):
 1. Предлагаю к использованию UV — сверхбыстрый менеджер Python от компании Astral.  
 Установка из PowerShell: *powershell -c "irm https://astral.sh/uv/install.ps1 | iex"*

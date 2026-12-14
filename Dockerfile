@@ -1,7 +1,7 @@
 FROM python:3.11-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -18,5 +18,6 @@ RUN pip install --no-cache-dir \
 COPY . .
 
 ENV YABOOK_JSON_EVENTS=1
+ENV PYTHONUNBUFFERED=1
 
 ENTRYPOINT ["python", "YaBooks_downloader.py"]
