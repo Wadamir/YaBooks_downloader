@@ -10,16 +10,21 @@ from src.config import (
     MAX_HTTP_CONNECTIONS,
     MAX_KEEPALIVE_CONNECTIONS,
 )
-from src.errors import NetworkError, ResourceNotFoundError
+from src.errors import (
+    NetworkError,
+    ResourceNotFoundError,
+    YabooksError,
+)
 
 
 def _should_retry(exc: BaseException) -> bool:
-    if isinstance(exc, ResourceNotFoundError):
+    if isinstance(exc, NetworkError):
+        return True
+    if isinstance(exc, YabooksError):
         return False
     if isinstance(exc, httpx.HTTPStatusError):
-        if exc.response.status_code == 404:
-            return False
-    return True
+        return exc.response.status_code in {408, 429} or exc.response.status_code >= 500
+    return False
 
 
 class YandexBooksApi:

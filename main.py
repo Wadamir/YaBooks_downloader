@@ -15,6 +15,7 @@ from src.errors import (
     NetworkError,
     ResourceNotFoundError,
     ResourceUnavailableError,
+    StageError,
 )
 from src.i18n import set_language
 from src.utils.logger import setup_logger
@@ -39,6 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def error_code(exc: BaseException) -> str:
+    while isinstance(exc, StageError):
+        exc = exc.cause
     if isinstance(exc, FFmpegNotAvailableError):
         return "ffmpeg_not_available"
     if isinstance(exc, AuthenticationError):

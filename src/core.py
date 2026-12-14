@@ -6,9 +6,9 @@ from typing import Any
 from .context import DownloadContext, DownloadResult
 from .errors import (
     DownloadError,
-    ResourceNotFoundError,
-    ResourceUnavailableError,
+    NetworkError,
     StageError,
+    YabooksError,
 )
 from .stages import DownloadStage
 
@@ -61,13 +61,15 @@ class DownloadEngine:
                                 },
                             )
                             return DownloadResult(True, context)
-                        last_error = DownloadError(
+                        raise DownloadError(
                             f"Download operation failed: {context.title or context.uuid}"
                         )
                     except asyncio.CancelledError:
                         context.cancelled.set()
                         raise
-                    except (ResourceNotFoundError, ResourceUnavailableError) as exc:
+                    except NetworkError as exc:
+                        last_error = exc
+                    except YabooksError:
                         raise
                     except Exception as exc:
                         last_error = StageError(context.stage, exc)

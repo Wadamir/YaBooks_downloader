@@ -28,6 +28,7 @@ from src.errors import (
     DownloadError,
     NetworkError,
     ResourceNotFoundError,
+    YabooksError,
 )
 
 from src.utils.progress import console_output_file
@@ -37,13 +38,14 @@ console = Console(file=console_output_file())
 
 
 def _should_retry_exception(exc: BaseException) -> bool:
-    if isinstance(exc, ResourceNotFoundError):
-        return False
-    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
-        return False
     if isinstance(exc, NetworkError):
         return True
-    return True
+    if isinstance(exc, YabooksError):
+        return False
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status in {408, 429} or status >= 500
+    return False
 
 
 class YandexBooksDownloader:
