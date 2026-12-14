@@ -100,34 +100,47 @@ class YaBooksApp:
         )
         self.bitrate_set = False
         self.ffmpeg_available = False
-        self.fetching_info_emitted = False
-        self.metadata_emitted = False
 
-    def progress_callback(self, stage: DownloadStage, data: DownloadProgress) -> None:
+    def progress_callback(
+        self,
+        stage: DownloadStage,
+        data: DownloadProgress,
+        context: DownloadContext | None = None,
+    ) -> None:
         if stage == DownloadStage.FETCHING_INFO:
-            if not self.fetching_info_emitted:
-                emit("stage", stage="fetching_info")
-                self.fetching_info_emitted = True
+            if context is not None and context.fetching_info_emitted:
+                return
+            if context is not None:
+                context.fetching_info_emitted = True
+            emit("progress", stage="reading_info")
         elif stage == DownloadStage.INFO_READY:
-            if not self.metadata_emitted:
-                emit(
-                    "metadata",
-                    title=data.get("title"),
-                    author=data.get("author"),
-                    description=data.get("description"),
-                    cover_url=data.get("cover_url"),
-                    series=data.get("series"),
-                    publisher=data.get("publisher"),
-                    isbn=data.get("isbn"),
-                    genres=data.get("genres"),
-                    year=data.get("year"),
-                    narrator=data.get("narrator"),
-                )
-                self.metadata_emitted = True
+            if context is not None and context.metadata_emitted:
+                return
+            if context is not None:
+                context.metadata_emitted = True
+            emit(
+                "metadata",
+                title=data.get("title"),
+                author=data.get("author"),
+                description=data.get("description"),
+                cover_url=data.get("cover_url"),
+                series=data.get("series"),
+                publisher=data.get("publisher"),
+                isbn=data.get("isbn"),
+                genres=data.get("genres"),
+                year=data.get("year"),
+                narrator=data.get("narrator"),
+            )
         elif stage == DownloadStage.DOWNLOADING:
-            emit("progress", stage="downloading", **data)
+            if context is not None and context.content_type == "audiobook":
+                emit("progress", stage="downloading_chapters", **data)
+            else:
+                emit("progress", stage="downloading", **data)
         elif stage == DownloadStage.MERGING:
-            emit("progress", stage="merging")
+            if context is not None and context.content_type == "audiobook":
+                emit("progress", stage="merging_audiobook")
+            else:
+                emit("progress", stage="merging")
         elif stage == DownloadStage.FINISHED:
             emit(
                 "completed",

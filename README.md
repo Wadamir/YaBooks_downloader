@@ -52,6 +52,8 @@ Example events:
 | `progress` | `stage=reading_info` | Resource metadata is being read |
 | `progress` | `stage=downloading_chapters`, `done`, `total` | Chapter download progress |
 | `progress` | `stage=merging_audiobook` | FFmpeg merge has started |
+| `progress` | `stage=downloading`, `done`, `total` | Download progress for books and comics |
+| `progress` | `stage=merging` | Generic merge stage for non-audiobook resources |
 | `console` | `level=info\|warning\|error`, `message` | Console text in the JSON protocol |
 | HTTP/application log | `timestamp`, `level`, `logger`, `message` | Standard logger line |
 | `download_lifecycle` | `kind=page`, `status=start\|finish`, `page`, `url` | API page download lifecycle |

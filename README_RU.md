@@ -49,6 +49,8 @@ setup_logger(log_json=False)
 | `progress` | `stage=reading_info` | Чтение метаданных ресурса |
 | `progress` | `stage=downloading_chapters`, `done`, `total` | Прогресс скачивания глав |
 | `progress` | `stage=merging_audiobook` | Начало объединения FFmpeg |
+| `progress` | `stage=downloading`, `done`, `total` | Прогресс скачивания для книг и комиксов |
+| `progress` | `stage=merging` | Общая стадия объединения для неаудиокниг |
 | `console` | `level=info\|warning\|error`, `message` | Текст консоли в JSON-протоколе |
 | HTTP/application log | `timestamp`, `level`, `logger`, `message` | Строка стандартного логгера |
 | `download_lifecycle` | `kind=page`, `status=start\|finish`, `page`, `url` | Жизненный цикл скачивания страницы API |

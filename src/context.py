@@ -29,7 +29,7 @@ class DownloadProgress(TypedDict, total=False):
     size_bytes: NotRequired[int]
 
 
-ProgressCallback = Callable[[DownloadStage, DownloadProgress], None]
+ProgressCallback = Callable[[DownloadStage, DownloadProgress, "DownloadContext"], None]
 
 
 @dataclass(slots=True)
@@ -45,6 +45,8 @@ class DownloadContext:
     attempt: int = 0
     downloaded_bytes: int = 0
     on_progress_callback: ProgressCallback | None = None
+    fetching_info_emitted: bool = False
+    metadata_emitted: bool = False
 
     def on_progress(self, stage: DownloadStage, data: DownloadProgress | None = None) -> None:
         """Synchronously update the context and notify a lightweight progress callback."""
@@ -52,7 +54,7 @@ class DownloadContext:
             raise TypeError("stage must be a DownloadStage")
         self.stage = stage
         if self.on_progress_callback is not None:
-            self.on_progress_callback(stage, data or {})
+            self.on_progress_callback(stage, data or {}, self)
 
     @property
     def uuid(self) -> str:
