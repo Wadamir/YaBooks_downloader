@@ -1,30 +1,20 @@
-# requirements.txt
-# Минимальные версии для корректной работы
+# Runtime dependencies pinned to tested versions
 
-# HTTP клиент с поддержкой HTTP/2
-httpx>=0.24.0,<1.0.0
-httpx[http2]>=0.24.0,<1.0.0
+# HTTP client with HTTP/2 support
+httpx[http2]==0.29.0
 
-# Асинхронная работа с файлами
-aiofiles>=23.0.0
+# Asynchronous file operations
+aiofiles==25.1.0
 
-# Повторные попытки при сбоях
-tenacity>=8.0.0
+# Retry handling
+tenacity==9.2.1
 
-# Красивый вывод в консоль
-rich>=13.0.0
+# Console rendering
+rich==15.0.0
 
-# Работа с EPUB файлами
-ebooklib>=0.18.0
+# EPUB file handling
+EbookLib==0.21
 
-# Парсинг XML/HTML
-lxml>=4.9.0
-beautifulsoup4>=4.12.0
-
-# Веб-отображение для авторизации (опционально)
-pywebview>=4.0.0
-
-# Веб-отображение для авторизации в Linux
-qtpy>=2.4.3
-pyqt5>=5.15.11
-pyqtwebengine>=5.15.7
+# XML/HTML parsing
+lxml==6.2.1
+beautifulsoup4==4.15.0

@@ -62,6 +62,12 @@ class YandexBooksDownloader:
 
     async def close(self):
         await self.api.close()
+        self.client = None
+
+    def _require_client(self) -> httpx.AsyncClient:
+        if self.client is None:
+            raise NetworkError("HTTP client is not initialized")
+        return self.client
 
     @retry(
         stop=stop_after_attempt(3),
@@ -168,7 +174,8 @@ class YandexBooksDownloader:
 
         temp_path = filepath.with_suffix(filepath.suffix + ".part")
         try:
-            async with self.client.stream("GET", url) as response:
+            client = self._require_client()
+            async with client.stream("GET", url) as response:
                 response.raise_for_status()
                 async with aiofiles.open(temp_path, "wb") as f:
                     async for chunk in response.aiter_bytes(DOWNLOAD_CHUNK_SIZE):
@@ -195,7 +202,8 @@ class YandexBooksDownloader:
         started_at = time.monotonic()
         downloaded_bytes = 0
         try:
-            async with self.client.stream("GET", url) as response:
+            client = self._require_client()
+            async with client.stream("GET", url) as response:
                 response.raise_for_status()
                 async with aiofiles.open(temp_path, "wb") as f:
                     async for chunk in response.aiter_bytes(chunk_size):
@@ -209,29 +217,22 @@ class YandexBooksDownloader:
                 "bytes_per_second": downloaded_bytes / elapsed,
             }
         except httpx.HTTPStatusError as exc:
-            if temp_path.exists():
-                temp_path.unlink()
             if exc.response.status_code == 404:
                 raise ResourceNotFoundError(url) from exc
             raise NetworkError(str(exc)) from exc
         except httpx.RequestError as exc:
-            if temp_path.exists():
-                temp_path.unlink()
             raise NetworkError(str(exc)) from exc
         except OSError as exc:
-            if temp_path.exists():
-                temp_path.unlink()
             raise DownloadError(str(exc)) from exc
         except Exception as e:
-            if temp_path.exists():
-                temp_path.unlink()
             if isinstance(e, (ResourceNotFoundError, NetworkError, DownloadError)):
                 raise
             raise DownloadError(str(e)) from e
 
     async def download_file_content(self, url: str) -> bytes:
         try:
-            response = await self.client.get(url)
+            client = self._require_client()
+            response = await client.get(url)
             response.raise_for_status()
             return response.content
         except httpx.HTTPStatusError as exc:

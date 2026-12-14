@@ -59,7 +59,11 @@ def run_auth_webview() -> Optional[str]:
     """Open the authentication window and obtain a token."""
     try:
         import urllib.parse
-        import webview as webview_module
+        # Import dynamically so optional pywebview does not trigger a static
+        # unresolved-import diagnostic when it is not installed.
+        import importlib
+
+        webview_module = importlib.import_module("webview")
 
         def on_loaded(window: Any) -> None:
             if "yx4483e97bab6e486a9822973109a14d05.oauth.yandex.ru" in urllib.parse.urlparse(window.get_current_url()).netloc:

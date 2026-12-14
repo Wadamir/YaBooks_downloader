@@ -1,19 +1,16 @@
-FROM python:3.11-slim
+FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir \
-    "httpx[http2]>=0.24.0,<1.0.0" \
-    "aiofiles>=23.0.0" \
-    "tenacity>=8.0.0" \
-    "rich>=13.0.0" \
-    "ebooklib>=0.18.0" \
-    "lxml>=4.9.0" \
-    "beautifulsoup4>=4.12.0"
+RUN python -m pip install --upgrade --no-cache-dir pip \
+    && python -m pip install --no-cache-dir setuptools>=78.1.1 wheel \
+    && python -m pip install --no-cache-dir -r requirements.txt \
+    && python -m pip uninstall -y wheel
 
 COPY . .
 

@@ -33,12 +33,15 @@ class BooksDownloader:
         uuid = resource["uuid"]
         
         info = None
-        if not metadata:
+        if metadata is None:
             if verbose:
                 console.print(f"[dim]{t('books.getting_info')}[/dim]")
             info, metadata = await self.downloader.get_resource_info(uuid, "book")
         else:
             info, _ = await self.downloader.get_resource_info(uuid, "book")
+
+        if metadata is None:
+            metadata = {}
         
         if info and not self.downloader.check_availability(info, "book"):
             title = metadata.get('title', t('unknown')) if metadata else resource.get('title', t('unknown'))
@@ -50,8 +53,21 @@ class BooksDownloader:
         
         title = metadata.get("title", t("unknown_title"))
         default_author = metadata.get("authors", [t("unknown_author")])[0] if metadata.get("authors") else t("unknown_author")
+        cover_url = metadata.get("cover_url")
+        if not cover_url:
+            resource_cover = resource.get("cover")
+            if isinstance(resource_cover, dict):
+                cover_url = resource_cover.get("large")
         if context is not None:
             authors = metadata.get("authors") or []
+            series_list = metadata.get("series_list")
+            series_title = None
+            if isinstance(series_list, list) and series_list:
+                first_series = series_list[0]
+                if isinstance(first_series, dict):
+                    value = first_series.get("title")
+                    if isinstance(value, str):
+                        series_title = value
             context.on_progress(
                 DownloadStage.INFO_READY,
                 {
@@ -59,14 +75,16 @@ class BooksDownloader:
                     "author": ", ".join(str(author) for author in authors),
                     "duration": 0,
                     "description": metadata.get("annotation"),
-                    "cover_url": cover_url if "cover_url" in locals() else metadata.get("cover_url"),
-                    "series": (metadata.get("series_list") or [{}])[0].get("title")
-                    if metadata.get("series_list") else None,
+                    "cover_url": cover_url,
+                    "series": series_title,
                     "publisher": (metadata.get("publishers") or [None])[0],
                     "isbn": metadata.get("isbn"),
                     "genres": metadata.get("genres"),
                     "year": metadata.get("publication_date"),
-                    "narrator": ", ".join(metadata.get("narrators") or []),
+                    "narrator": ", ".join(
+                        str(narrator)
+                        for narrator in (metadata.get("narrators") or [])
+                    ),
                 },
             )
             context.on_progress(
@@ -110,10 +128,6 @@ class BooksDownloader:
 
             if context is not None:
                 context.on_progress(DownloadStage.PROCESS)
-            
-            cover_url = metadata.get("cover_url")
-            if not cover_url:
-                cover_url = resource.get("cover", {}).get("large")
             
             cover_data = None
             if cover_url:
@@ -178,11 +192,15 @@ class BooksDownloader:
             if manifest is None:
                 return
 
-            opf_dir = os.path.dirname(opf_name)
+            opf_dir = str(os.path.dirname(opf_name))
             items_to_remove = []
             for item in manifest.findall('opf:item', ns):
                 href = item.get('href')
-                full_path = os.path.normpath(os.path.join(opf_dir, href)).replace('\\', '/')
+                if not href:
+                    continue
+                full_path = os.path.normpath(
+                    os.path.join(str(opf_dir), str(href))
+                ).replace('\\', '/')
                 if full_path not in real_files:
                     items_to_remove.append(item)
             if not items_to_remove:
@@ -204,7 +222,12 @@ class BooksDownloader:
                             zout.writestr(entry, data)
             shutil.move(tmp_epub, str(epub_path))
 
-    def update_metadata(self, epub_path: Path, metadata: dict, book_info: dict = None):
+    def update_metadata(
+        self,
+        epub_path: Path,
+        metadata: dict,
+        book_info: Optional[dict] = None,
+    ):
         try:
             if not epub_path.exists():
                 return
@@ -218,8 +241,6 @@ class BooksDownloader:
             new_book.toc = original.toc
             new_book.guide = original.guide
             new_book.items = original.items
-            if hasattr(original, 'cover') and original.cover:
-                new_book.cover = original.cover
 
             if metadata.get("title"):
                 new_book.set_title(metadata["title"])
@@ -240,10 +261,14 @@ class BooksDownloader:
                 new_book.add_metadata("DC", "subject", genre)
 
             for series in metadata.get("series_list", []):
-                if series.get("title"):
-                    series_info = f"{t('books.series')}: {series['title']}"
-                    if series.get("position_label"):
-                        series_info += f", {t('books.number')}: {series['position_label']}"
+                if not isinstance(series, dict):
+                    continue
+                series_title = series.get("title")
+                if isinstance(series_title, str) and series_title:
+                    series_info = f"{t('books.series')}: {series_title}"
+                    position_label = series.get("position_label")
+                    if isinstance(position_label, str) and position_label:
+                        series_info += f", {t('books.number')}: {position_label}"
                     new_book.add_metadata("DC", "relation", series_info)
 
             if metadata.get("source"):
@@ -263,10 +288,11 @@ class BooksDownloader:
                 found_meta = False
                 for item in new_book.metadata:
                     if isinstance(item, tuple) and len(item) >= 2 and item[1] == 'meta':
-                        attrs = item[3] if len(item) > 3 and isinstance(item[3], dict) else {}
-                        if attrs.get('name') == 'cover':
-                            found_meta = True
-                            break
+                        if len(item) > 3:
+                            attrs = item[3]
+                            if isinstance(attrs, dict) and attrs.get('name') == 'cover':
+                                found_meta = True
+                                break
                 if not found_meta:
                     new_book.add_metadata(None, 'meta', '', {'name': 'cover', 'content': 'cover_image'})
 

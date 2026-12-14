@@ -266,6 +266,21 @@ class AudiobooksDownloader:
                             break
                     except Exception as e:
                         last_error = e
+                        part_file = chapter_file.with_suffix(chapter_file.suffix + ".part")
+                        if part_file.exists():
+                            downloaded_bytes += part_file.stat().st_size
+                            if context is not None:
+                                context.downloaded_bytes = downloaded_bytes
+                                context.on_progress(
+                                    DownloadStage.DOWNLOADING,
+                                    {
+                                        "done": done_count,
+                                        "total": total,
+                                        "downloaded_bytes": downloaded_bytes,
+                                        "percent": round(done_count / total * 100.0, 2),
+                                        "eta_seconds": None,
+                                    },
+                                )
                         if attempt < 3:
                             emit(
                                 "chapter_retry",
@@ -340,6 +355,7 @@ class AudiobooksDownloader:
                     )
                     console.print(f"   [dim]{t('chapters_downloaded')}: {done_count}/{total}[/dim]", end='\r')
                     if context is not None:
+                        context.downloaded_bytes = downloaded_bytes
                         elapsed = max(
                             asyncio.get_running_loop().time() - download_started_at,
                             0.001,

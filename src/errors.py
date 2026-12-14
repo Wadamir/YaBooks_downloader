@@ -33,7 +33,7 @@ class ChapterDownloadFailed(DownloadError):
     """One or more audiobook chapters could not be downloaded."""
 
     def __init__(self, failed_chapters: list[dict], cause: BaseException):
-        self.failed_chapters = failed_chapters
+        self.failed_chapters = list(failed_chapters)
         self.cause = cause
         super().__init__(
             f"Could not download {len(failed_chapters)} of "

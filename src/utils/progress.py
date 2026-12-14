@@ -38,9 +38,9 @@ class JsonConsoleOutput(TextIOBase):
 
     def flush(self) -> None:
         message = self._buffer.strip()
+        self._buffer = ""
         if message:
             emit("console", level=self._level(message), message=message)
-        self._buffer = ""
 
     def isatty(self) -> bool:
         return False

@@ -7,7 +7,6 @@ from .context import DownloadContext, DownloadResult
 from .errors import (
     DownloadError,
     NetworkError,
-    StageError,
     YabooksError,
 )
 from .stages import DownloadStage
@@ -72,7 +71,7 @@ class DownloadEngine:
                     except YabooksError:
                         raise
                     except Exception as exc:
-                        last_error = StageError(context.stage, exc)
+                        last_error = exc
 
                     if attempt < self.retry_attempts:
                         await asyncio.sleep(self.retry_delay)
