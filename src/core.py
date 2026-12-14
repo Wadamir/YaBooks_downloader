@@ -1,0 +1,99 @@
+import asyncio
+import shutil
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from .context import DownloadContext, DownloadResult
+from .errors import (
+    DownloadError,
+    ResourceNotFoundError,
+    ResourceUnavailableError,
+    StageError,
+)
+from .stages import DownloadStage
+
+DownloadOperation = Callable[[DownloadContext], Awaitable[bool]]
+
+
+class DownloadEngine:
+    def __init__(
+        self,
+        *,
+        max_concurrent_downloads: int,
+        retry_attempts: int,
+        retry_delay: float,
+    ):
+        self.semaphore = asyncio.Semaphore(max_concurrent_downloads)
+        self.retry_attempts = retry_attempts
+        self.retry_delay = retry_delay
+
+    async def download(
+        self,
+        context: DownloadContext,
+        operation: DownloadOperation,
+    ) -> DownloadResult:
+        last_error: BaseException | None = None
+
+        try:
+            context.on_progress(DownloadStage.INITIALIZE)
+            async with self.semaphore:
+                for attempt in range(1, self.retry_attempts + 1):
+                    if context.cancelled.is_set():
+                        raise asyncio.CancelledError()
+
+                    context.attempt = attempt
+                    context.on_progress(DownloadStage.RESOLVE_RESOURCE)
+                    context.on_progress(DownloadStage.FETCHING_INFO)
+                    try:
+                        success = await operation(context)
+                        if success:
+                            context.on_progress(DownloadStage.VERIFY)
+                            if context.output_path is not None and not context.output_path.exists():
+                                raise DownloadError(
+                                    f"Output file was not created: {context.output_path}"
+                                )
+                            size_bytes = context.output_path.stat().st_size
+                            context.on_progress(
+                                DownloadStage.FINISHED,
+                                {
+                                    "file_path": str(context.output_path.resolve()),
+                                    "size_bytes": size_bytes,
+                                },
+                            )
+                            return DownloadResult(True, context)
+                        last_error = DownloadError(
+                            f"Download operation failed: {context.title or context.uuid}"
+                        )
+                    except asyncio.CancelledError:
+                        context.cancelled.set()
+                        raise
+                    except (ResourceNotFoundError, ResourceUnavailableError) as exc:
+                        raise
+                    except Exception as exc:
+                        last_error = StageError(context.stage, exc)
+
+                    if attempt < self.retry_attempts:
+                        await asyncio.sleep(self.retry_delay)
+
+            if last_error is not None:
+                raise last_error
+            raise DownloadError(f"Download failed: {context.title or context.uuid}")
+        finally:
+            await self.cleanup(context)
+
+    async def cleanup(self, context: DownloadContext) -> None:
+        context.on_progress(DownloadStage.CLEANUP)
+        for temp_path in context.temp_paths:
+            await asyncio.to_thread(self._remove_path, temp_path)
+
+        if context.temp_dir is not None:
+            await asyncio.to_thread(self._remove_path, context.temp_dir)
+
+    @staticmethod
+    def _remove_path(path: Any) -> None:
+        if not path.exists():
+            return
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)

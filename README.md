@@ -8,8 +8,9 @@ A downloader for books, audiobooks, comics, series, and authors from Yandex Book
 
 Use `--json-events` or set `YABOOK_JSON_EVENTS=1` for a machine-readable,
 line-oriented protocol. In this mode, stdout contains only JSON lines. Rich
-console output, warnings, errors, and application logs are converted to JSON
-events.
+console output and application logs are excluded from stdout by default.
+Use `--include-logs` or set `YABOOK_INCLUDE_LOGS=1` to include HTTP/application
+logs on stderr.
 
 ## Logging
 

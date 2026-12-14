@@ -24,42 +24,42 @@ from src.config import (
 )
 from src.utils.utils import sanitize_filename, format_series_position
 from src.i18n import t
+from src.errors import (
+    DownloadError,
+    NetworkError,
+    ResourceNotFoundError,
+)
 
-from src.utils.progress import console_output_file, emit
+from src.utils.progress import console_output_file
+from src.api import YandexBooksApi
 
 console = Console(file=console_output_file())
 
 
 def _should_retry_exception(exc: BaseException) -> bool:
+    if isinstance(exc, ResourceNotFoundError):
+        return False
     if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
         return False
+    if isinstance(exc, NetworkError):
+        return True
     return True
 
 
 class YandexBooksDownloader:
     def __init__(self):
         self.client: Optional[httpx.AsyncClient] = None
+        self.api = YandexBooksApi()
         self.download_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
         self.bitrate_mode = "min_bit_rate"
         self.downloaded_edition_uuids: Dict[Path, str] = {}
 
     async def initialize(self, token: str):
-        HEADERS["auth-token"] = token
-        self.client = httpx.AsyncClient(
-            headers=HEADERS,
-            timeout=httpx.Timeout(HTTP_TIMEOUT),
-            follow_redirects=True,
-            http2=True,
-            verify=False,
-            limits=httpx.Limits(
-                max_connections=MAX_HTTP_CONNECTIONS,
-                max_keepalive_connections=MAX_KEEPALIVE_CONNECTIONS,
-            ),
-        )
+        await self.api.initialize(token)
+        self.client = self.api.client
 
     async def close(self):
-        if self.client:
-            await self.client.aclose()
+        await self.api.close()
 
     @retry(
         stop=stop_after_attempt(3),
@@ -68,19 +68,7 @@ class YandexBooksDownloader:
         reraise=True,
     )
     async def api_get(self, url: str) -> dict:
-        response = await self.client.get(url)
-        if response.status_code == 401:
-            console.print(f"\n[yellow]{t('auth.expired')}[/yellow]")
-            from src.auth import get_auth_token
-            new_token = await asyncio.to_thread(get_auth_token)
-            if new_token:
-                HEADERS["auth-token"] = new_token
-                self.client.headers["auth-token"] = new_token
-                response = await self.client.get(url)
-        if response.status_code == 429:
-            raise Exception(t("too_many_requests"))
-        response.raise_for_status()
-        return response.json()
+        return await self.api.get(url)
 
     @staticmethod
     def _extract_item_uuid(item: dict) -> str:
@@ -110,30 +98,7 @@ class YandexBooksDownloader:
         seen_uuids = set()
         sep = "&" if "?" in base_url else "?"
 
-        emit("download_lifecycle", kind="page", status="start", page=1, url=base_url)
-        try:
-            data = await self.api_get(base_url)
-            initial_items = data.get(item_key, [])
-            emit(
-                "download_lifecycle",
-                kind="page",
-                status="finish",
-                page=1,
-                url=base_url,
-                success=True,
-                items=len(initial_items),
-            )
-        except Exception as e:
-            emit(
-                "download_lifecycle",
-                kind="page",
-                status="finish",
-                page=1,
-                url=base_url,
-                success=False,
-                error=str(e),
-            )
-            return all_items
+        data = await self.api_get(base_url)
         items = data.get(item_key, [])
         if not items:
             return all_items
@@ -145,30 +110,7 @@ class YandexBooksDownloader:
             page_number = 2
             while next_page:
                 next_url = next_page if next_page.startswith("http") else f"{BASE_URL}/{next_page.lstrip('/')}"
-                emit("download_lifecycle", kind="page", status="start", page=page_number, url=next_url)
-                try:
-                    data = await self.api_get(next_url)
-                    page_items = data.get(item_key, [])
-                    emit(
-                        "download_lifecycle",
-                        kind="page",
-                        status="finish",
-                        page=page_number,
-                        url=next_url,
-                        success=True,
-                        items=len(page_items),
-                    )
-                except Exception as e:
-                    emit(
-                        "download_lifecycle",
-                        kind="page",
-                        status="finish",
-                        page=page_number,
-                        url=next_url,
-                        success=False,
-                        error=str(e),
-                    )
-                    break
+                data = await self.api_get(next_url)
                 items = data.get(item_key, [])
                 if not items:
                     break
@@ -188,30 +130,7 @@ class YandexBooksDownloader:
             else:
                 url = f"{base_url}{sep}offset={offset}"
 
-            emit("download_lifecycle", kind="page", status="start", page=page, url=url)
-            try:
-                data = await self.api_get(url)
-                page_items = data.get(item_key, [])
-                emit(
-                    "download_lifecycle",
-                    kind="page",
-                    status="finish",
-                    page=page,
-                    url=url,
-                    success=True,
-                    items=len(page_items),
-                )
-            except Exception as e:
-                emit(
-                    "download_lifecycle",
-                    kind="page",
-                    status="finish",
-                    page=page,
-                    url=url,
-                    success=False,
-                    error=str(e),
-                )
-                break
+            data = await self.api_get(url)
 
             items = data.get(item_key, [])
             if not items:
@@ -246,10 +165,18 @@ class YandexBooksDownloader:
                     async for chunk in response.aiter_bytes(DOWNLOAD_CHUNK_SIZE):
                         await f.write(chunk)
             temp_path.replace(filepath)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                raise ResourceNotFoundError(url) from exc
+            raise NetworkError(str(exc)) from exc
+        except httpx.RequestError as exc:
+            raise NetworkError(str(exc)) from exc
+        except OSError as exc:
+            raise DownloadError(str(exc)) from exc
         except Exception as e:
             if temp_path.exists():
                 temp_path.unlink()
-            raise e
+            raise DownloadError(str(e)) from e
 
     async def download_file_sequential(self, url: str, filepath: Path, chunk_size: int = AUDIO_CHUNK_SIZE):
         filepath.parent.mkdir(parents=True, exist_ok=True)
@@ -272,15 +199,38 @@ class YandexBooksDownloader:
                 "elapsed_seconds": elapsed,
                 "bytes_per_second": downloaded_bytes / elapsed,
             }
+        except httpx.HTTPStatusError as exc:
+            if temp_path.exists():
+                temp_path.unlink()
+            if exc.response.status_code == 404:
+                raise ResourceNotFoundError(url) from exc
+            raise NetworkError(str(exc)) from exc
+        except httpx.RequestError as exc:
+            if temp_path.exists():
+                temp_path.unlink()
+            raise NetworkError(str(exc)) from exc
+        except OSError as exc:
+            if temp_path.exists():
+                temp_path.unlink()
+            raise DownloadError(str(exc)) from exc
         except Exception as e:
             if temp_path.exists():
                 temp_path.unlink()
-            raise e
+            if isinstance(e, (ResourceNotFoundError, NetworkError, DownloadError)):
+                raise
+            raise DownloadError(str(e)) from e
 
     async def download_file_content(self, url: str) -> bytes:
-        response = await self.client.get(url)
-        response.raise_for_status()
-        return response.content
+        try:
+            response = await self.client.get(url)
+            response.raise_for_status()
+            return response.content
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                raise ResourceNotFoundError(url) from exc
+            raise NetworkError(str(exc)) from exc
+        except httpx.RequestError as exc:
+            raise NetworkError(str(exc)) from exc
 
     def resolve_book_hierarchy(
         self,
@@ -523,28 +473,22 @@ class YandexBooksDownloader:
         return metadata
 
     async def get_series_title(self, series_uuid: str, books: List[dict]) -> str:
-        try:
-            data = await self.api_get(f"{BASE_URL}/series/{series_uuid}")
-            series_obj = data.get("series", data)
-            if isinstance(series_obj, dict) and series_obj.get("title"):
-                return series_obj["title"]
-        except Exception:
-            pass
+        data = await self.api_get(f"{BASE_URL}/series/{series_uuid}")
+        series_obj = data.get("series", data)
+        if isinstance(series_obj, dict) and series_obj.get("title"):
+            return series_obj["title"]
 
         for b in books:
             b_uuid = b.get("uuid")
             rtype = b.get("resource_type", "book")
             if not b_uuid:
                 continue
-            try:
-                _, meta = await self.get_resource_info(b_uuid, rtype)
-                for s in meta.get("series_list", []):
-                    if s.get("uuid") == series_uuid and s.get("title"):
-                        return s["title"]
-                if meta.get("series_list") and meta["series_list"][0].get("title"):
-                    return meta["series_list"][0]["title"]
-            except Exception:
-                continue
+            _, meta = await self.get_resource_info(b_uuid, rtype)
+            for s in meta.get("series_list", []):
+                if s.get("uuid") == series_uuid and s.get("title"):
+                    return s["title"]
+            if meta.get("series_list") and meta["series_list"][0].get("title"):
+                return meta["series_list"][0]["title"]
 
         return f"{t('series')} {series_uuid}"
 

@@ -1,4 +1,5 @@
 import os
+import asyncio
 import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
@@ -10,6 +11,8 @@ from rich.console import Console
 
 from src.config import URLS
 from src.i18n import t
+from src.errors import DownloadError, ResourceUnavailableError
+from src.stages import DownloadStage
 from src.utils.progress import console_output_file
 from .base import YandexBooksDownloader
 
@@ -20,7 +23,13 @@ class BooksDownloader:
     def __init__(self, downloader: YandexBooksDownloader):
         self.downloader = downloader
 
-    async def download(self, resource: dict, metadata: Optional[dict] = None, verbose: bool = False) -> bool:
+    async def download(
+        self,
+        resource: dict,
+        metadata: Optional[dict] = None,
+        verbose: bool = False,
+        context=None,
+    ) -> bool:
         uuid = resource["uuid"]
         
         info = None
@@ -29,10 +38,7 @@ class BooksDownloader:
                 console.print(f"[dim]{t('books.getting_info')}[/dim]")
             info, metadata = await self.downloader.get_resource_info(uuid, "book")
         else:
-            try:
-                info, _ = await self.downloader.get_resource_info(uuid, "book")
-            except Exception:
-                pass
+            info, _ = await self.downloader.get_resource_info(uuid, "book")
         
         if info and not self.downloader.check_availability(info, "book"):
             title = metadata.get('title', t('unknown')) if metadata else resource.get('title', t('unknown'))
@@ -40,10 +46,40 @@ class BooksDownloader:
                 console.print(f"[red]{t('skipped')}:[/red] {title}")
             else:
                 console.print(f"[red]   ✗   {t('unavailable')}[/red]")
-            return False
+            raise ResourceUnavailableError(title)
         
         title = metadata.get("title", t("unknown_title"))
         default_author = metadata.get("authors", [t("unknown_author")])[0] if metadata.get("authors") else t("unknown_author")
+        if context is not None:
+            authors = metadata.get("authors") or []
+            context.on_progress(
+                DownloadStage.INFO_READY,
+                {
+                    "title": title,
+                    "author": ", ".join(str(author) for author in authors),
+                    "duration": 0,
+                    "description": metadata.get("annotation"),
+                    "cover_url": cover_url if "cover_url" in locals() else metadata.get("cover_url"),
+                    "series": (metadata.get("series_list") or [{}])[0].get("title")
+                    if metadata.get("series_list") else None,
+                    "publisher": (metadata.get("publishers") or [None])[0],
+                    "isbn": metadata.get("isbn"),
+                    "genres": metadata.get("genres"),
+                    "year": metadata.get("publication_date"),
+                    "narrator": ", ".join(metadata.get("narrators") or []),
+                },
+            )
+            context.on_progress(
+                DownloadStage.DOWNLOADING,
+                {
+                    "done": 0,
+                    "total": 1,
+                    "downloaded_bytes": 0,
+                    "total_bytes": 0,
+                    "percent": 0.0,
+                    "eta_seconds": None,
+                },
+            )
 
         root_folder, series_name, series_position, is_series_root = self.downloader.resolve_book_hierarchy(
             resource, metadata, default_author
@@ -70,7 +106,10 @@ class BooksDownloader:
             if not temp_path.exists():
                 if verbose:
                     console.print(f"[red]{t('books.download_error')}[/red]")
-                return False
+                raise DownloadError(t("books.download_error"))
+
+            if context is not None:
+                context.on_progress(DownloadStage.PROCESS)
             
             cover_url = metadata.get("cover_url")
             if not cover_url:
@@ -78,27 +117,37 @@ class BooksDownloader:
             
             cover_data = None
             if cover_url:
-                try:
-                    if verbose:
-                        console.print(f"[dim]{t('books.getting_cover')}[/dim]")
-                    cover_data = await self.downloader.download_file_content(cover_url)
-                except Exception as e:
-                    if verbose:
-                        console.print(f"[dim]{t('books.cover_error')}: {e}[/dim]")
+                if verbose:
+                    console.print(f"[dim]{t('books.getting_cover')}[/dim]")
+                cover_data = await self.downloader.download_file_content(cover_url)
             
             if cover_data:
                 if verbose:
                     console.print(f"[dim]{t('books.replacing_cover')}[/dim]")
-                self.replace_cover(temp_path, cover_data)
+                await asyncio.to_thread(self.replace_cover, temp_path, cover_data)
             
             if verbose:
                 console.print(f"[dim]{t('books.updating_metadata')}[/dim]")
-            self.update_metadata(temp_path, metadata, info)
+            await asyncio.to_thread(self.update_metadata, temp_path, metadata, info)
             
             epub_path = Path(str(path) + ".epub")
             if epub_path.exists():
                 epub_path.unlink()
             temp_path.rename(epub_path)
+            if context is not None:
+                file_size = epub_path.stat().st_size
+                context.output_path = epub_path
+                context.on_progress(
+                    DownloadStage.DOWNLOADING,
+                    {
+                        "done": 1,
+                        "total": 1,
+                        "downloaded_bytes": file_size,
+                        "total_bytes": file_size,
+                        "percent": 100.0,
+                        "eta_seconds": 0.0,
+                    },
+                )
             
             if verbose:
                 console.print(f"[green]{t('books.downloaded')}   ✓[/green]")
@@ -107,8 +156,8 @@ class BooksDownloader:
             if temp_path.exists():
                 try:
                     temp_path.unlink()
-                except Exception:
-                    pass
+                except (ET.ParseError, KeyError, TypeError) as e:
+                    raise DownloadError(str(e)) from e
 
     def _remove_missing_images_from_manifest(self, epub_path: Path):
         import shutil
@@ -224,18 +273,16 @@ class BooksDownloader:
             epub.write_epub(str(epub_path), new_book)
 
         except Exception as e:
-            console.print(f"\n[red]{t('main.metadata_update_error')}:[/red] {e}")
+            raise DownloadError(f"{t('main.metadata_update_error')}: {e}") from e
 
     def replace_cover(self, epub_path: Path, cover_data: bytes):
         import shutil
         try:
             if not epub_path.exists():
-                console.print(f"\n[red]{t('main.epub_not_found')}[/red]")
-                return
+                raise DownloadError(t("main.epub_not_found"))
 
             if not cover_data or len(cover_data) < 100:
-                console.print(f"\n[yellow]{t('main.cover_too_small')}[/yellow]")
-                return
+                raise DownloadError(t("main.cover_too_small"))
 
             tmp_fd, tmp_path = tempfile.mkstemp(suffix=".epub")
             os.close(tmp_fd)
@@ -266,15 +313,17 @@ class BooksDownloader:
                 book.set_cover("cover.jpg", cover_data)
                 epub.write_epub(str(epub_path), book)
                 return
-            except Exception:
-                pass
+            except Exception as e:
+                raise DownloadError(f"{t('main.cover_replace_error')}: {e}") from e
             
             self._add_cover_manually(epub_path, cover_data)
             
         except Exception as e:
-            console.print(f"\n[red]{t('main.cover_replace_error')}:[/red] {e}")
             if 'tmp_path' in locals() and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
+            if isinstance(e, DownloadError):
+                raise
+            raise DownloadError(f"{t('main.cover_replace_error')}: {e}") from e
 
     def _add_cover_manually(self, epub_path: Path, cover_data: bytes):
         import shutil
@@ -337,6 +386,7 @@ class BooksDownloader:
                     zout.writestr(cover_info, cover_data, compress_type=zipfile.ZIP_DEFLATED)
             
             shutil.move(tmp_path, epub_path)
-        except Exception:
+        except Exception as e:
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
+            raise DownloadError(str(e)) from e

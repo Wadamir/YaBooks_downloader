@@ -2,7 +2,8 @@ import json
 import os
 import sys
 from datetime import datetime, timezone
-from typing import Any
+from io import TextIOBase
+from typing import Any, TextIO, cast
 
 
 JSON_EVENTS_ENV = "YABOOK_JSON_EVENTS"
@@ -13,10 +14,9 @@ def json_events_enabled() -> bool:
     return env_enabled or "--json-events" in sys.argv
 
 
-class JsonConsoleOutput:
-    encoding = "utf-8"
-
+class JsonConsoleOutput(TextIOBase):
     def __init__(self):
+        super().__init__()
         self._buffer = ""
 
     @staticmethod
@@ -33,14 +33,6 @@ class JsonConsoleOutput:
     def write(self, text: str) -> int:
         if not text:
             return 0
-        self._buffer += text
-        normalized = self._buffer.replace("\r", "\n")
-        parts = normalized.split("\n")
-        self._buffer = parts.pop()
-        for part in parts:
-            message = part.strip()
-            if message:
-                emit("console", level=self._level(message), message=message)
         return len(text)
 
     def flush(self) -> None:
@@ -53,17 +45,18 @@ class JsonConsoleOutput:
         return False
 
 
-def console_output_file():
+def console_output_file() -> TextIO:
     if json_events_enabled():
-        return JsonConsoleOutput()
-    return sys.stdout
+        return cast(TextIO, JsonConsoleOutput())
+    return cast(TextIO, sys.stdout)
 
 
 def emit(event: str, **data: Any) -> None:
     if not json_events_enabled():
         return
+    if event not in {"stage", "metadata", "progress", "completed", "failed"}:
+        return
     payload = {
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "event": event,
         **data,
     }

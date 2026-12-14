@@ -20,4 +20,4 @@ COPY . .
 ENV YABOOK_JSON_EVENTS=1
 ENV PYTHONUNBUFFERED=1
 
-ENTRYPOINT ["python", "main.py"]
+ENTRYPOINT ["python", "YaBooks_downloader.py"]

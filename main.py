@@ -1,645 +1,113 @@
 #!/usr/bin/env python3
-"""Downloader for Yandex Books."""
+"""Thin CLI adapter."""
+
+import argparse
 import asyncio
-import json
 import logging
 import os
-import re
-import subprocess
-import sys
-from pathlib import Path
-from typing import Optional, List, Tuple
 
-sys.path.insert(0, str(Path(__file__).parent))
-
-import httpx
-from rich.console import Console
-from rich.prompt import Prompt
-from rich.table import Table
-
-from src.config import (
-    BASE_URL,
-    URLS,
-    TITLE_MAX_LENGTH,
-    MYBOOKS_DIR,
-    DOWNLOAD_RETRY_ATTEMPTS,
-    DOWNLOAD_RETRY_DELAY,
-    LOG_LEVEL,
-    LOG_JSON,
+from src.application import YaBooksApp
+from src.errors import (
+    AuthenticationError,
+    ChapterDownloadFailed,
+    DownloadError,
+    FFmpegNotAvailableError,
+    NetworkError,
+    ResourceNotFoundError,
+    ResourceUnavailableError,
 )
-from src.auth import get_auth_token
-from src.downloaders.base import YandexBooksDownloader
-from src.downloaders.books import BooksDownloader
-from src.downloaders.audiobooks import AudiobooksDownloader
-from src.downloaders.comics import ComicsDownloader
-from src.utils.progress import emit, json_events_enabled, console_output_file
-from src.utils.utils import SystemExitException
+from src.i18n import set_language
 from src.utils.logger import setup_logger
-from src.i18n import t, set_language
-
-console = Console(
-    file=console_output_file()
-)
-
-TYPE_NAMES_ICON = {
-    "book": f"📚 EPUB ({t('book')})",
-    "audiobook": f"🎧 {t('audiobook')}",
-    "comicbook": f"🎨 {t('comic')}",
-}
-CONTENT_TYPE_LABELS = {
-    "book": t("book"),
-    "audiobook": t("audiobook"),
-    "comicbook": t("comic"),
-}
-CONTENT_TYPE_PLURAL = {
-    "book": t("book_plural"),
-    "audiobook": t("audiobook_plural"),
-    "comicbook": t("comic_plural"),
-}
-DOWNLOAD_TYPE_NAMES = {
-    "audiobook": t("audiobook_plural"),
-    "book": t("book_plural"),
-    "comicbook": t("comic_plural"),
-}
-RESOURCE_TYPE_NAMES = {
-    "book": t("book").lower(),
-    "audiobook": t("audiobook").lower(),
-    "comicbook": t("comic").lower(),
-    "series": t("series").lower(),
-    "authors": t("authors").lower(),
-}
-
-
-def pad_title(title: str) -> str:
-    if len(title) > TITLE_MAX_LENGTH:
-        title = title[:TITLE_MAX_LENGTH-3] + "..."
-    return title.ljust(TITLE_MAX_LENGTH)
-
-
-def pad_number(num: int, total: int) -> str:
-    width = len(str(total))
-    return f"{num:0{width}d}"
-
-
-class YaBooksApp:
-    def __init__(self):
-        MYBOOKS_DIR.mkdir(parents=True, exist_ok=True)
-        self.downloader = YandexBooksDownloader()
-        self.books = BooksDownloader(self.downloader)
-        self.audiobooks = AudiobooksDownloader(self.downloader)
-        self.comics = ComicsDownloader(self.downloader)
-        self.bitrate_set = False
-        self.ffmpeg_available = self._check_ffmpeg_sync()
-
-    @staticmethod
-    def _candidate_ffmpeg_dirs() -> List[Path]:
-        dirs: List[Path] = []
-        local_appdata = os.environ.get("LOCALAPPDATA")
-        program_data = os.environ.get("PROGRAMDATA")
-        user_profile = os.environ.get("USERPROFILE")
-
-        if local_appdata:
-            dirs.append(Path(local_appdata) / "Microsoft" / "WinGet" / "Links")
-            packages_dir = Path(local_appdata) / "Microsoft" / "WinGet" / "Packages"
-            if packages_dir.exists():
-                for pkg_dir in packages_dir.glob("Gyan.FFmpeg*"):
-                    dirs.extend(pkg_dir.glob("*/bin"))
-                    dirs.extend(pkg_dir.glob("bin"))
-
-        if program_data:
-            dirs.append(Path(program_data) / "chocolatey" / "bin")
-
-        if user_profile:
-            dirs.append(Path(user_profile) / "scoop" / "shims")
-
-        return [d for d in dirs if d.exists()]
-
-    @classmethod
-    def _check_ffmpeg_sync(cls) -> bool:
-        def _exists(cmd):
-            try:
-                subprocess.run([cmd, '-version'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-                return True
-            except (FileNotFoundError, subprocess.CalledProcessError):
-                return False
-
-        if _exists('ffmpeg') and _exists('ffprobe'):
-            return True
-
-        for directory in cls._candidate_ffmpeg_dirs():
-            has_ffmpeg = (directory / "ffmpeg.exe").exists()
-            has_ffprobe = (directory / "ffprobe.exe").exists()
-            if has_ffmpeg and has_ffprobe:
-                os.environ["PATH"] = str(directory) + os.pathsep + os.environ.get("PATH", "")
-                if _exists('ffmpeg') and _exists('ffprobe'):
-                    return True
-
-        return False
-
-    @staticmethod
-    def _print_no_ffmpeg():
-        console.print(f"\n[red]{t('ffmpeg.not_found')}[/red]")
-        console.print(f"[yellow]{t('ffmpeg.required')}[/yellow]")
-        console.print(f"[yellow]{t('ffmpeg.download')}[/yellow] [link]https://www.ffmpeg.org/download.html[/link]")
-        console.print(f"[yellow]{t('ffmpeg.windows')}[/yellow]")
-        console.print(f"[yellow]{t('ffmpeg.retry')}[/yellow]")
-
-    async def ensure_audio_ready(self) -> bool:
-        if not self.ffmpeg_available:
-            self._print_no_ffmpeg()
-            return False
-        if not self.bitrate_set:
-            self.downloader.bitrate_mode = "min_bit_rate"
-            self.bitrate_set = True
-        return True
-
-    async def initialize(self):
-        token = get_auth_token()
-        await self.downloader.initialize(token)
-
-    async def close(self):
-        await self.downloader.close()
-
-    @staticmethod
-    def print_metadata(metadata: dict, output_format: str) -> None:
-        if output_format == "json":
-            sys.stdout.write(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
-            sys.stdout.flush()
-            return
-
-        for key, value in metadata.items():
-            if isinstance(value, (dict, list)):
-                value = json.dumps(value, ensure_ascii=False)
-            sys.stdout.write(f"{key}: {value if value is not None else ''}\n")
-        sys.stdout.flush()
-
-    @staticmethod
-    def _extract_uuid_from_slug(raw_id: str) -> str:
-        if '-' in raw_id:
-            candidate = raw_id.rsplit('-', 1)[-1]
-            if 6 <= len(candidate) <= 12:
-                return candidate
-        return raw_id
-
-    def parse_input_url(self, url: str) -> Tuple[Optional[str], Optional[str]]:
-        url = url.strip()
-        if '?' in url:
-            url = url.split('?')[0]
-        url = url.rstrip('/')
-        patterns = {
-            'authors': r'books\.yandex\.ru/authors/([A-Za-z0-9_-]+)',
-            'series': r'books\.yandex\.ru/series/([A-Za-z0-9_-]+)',
-            'book': r'books\.yandex\.ru/books/([A-Za-z0-9_-]+)',
-            'audiobook': r'books\.yandex\.ru/audiobooks/([A-Za-z0-9_-]+)',
-            'comicbook': r'books\.yandex\.ru/comicbooks/([A-Za-z0-9_-]+)',
-        }
-        for content_type, pattern in patterns.items():
-            match = re.search(pattern, url)
-            if match:
-                return content_type, self._extract_uuid_from_slug(match.group(1))
-        if re.match(r'^[A-Za-z0-9_-]+$', url):
-            return None, self._extract_uuid_from_slug(url)
-        return None, None
-
-    async def determine_resource_type(self, uuid: str) -> Optional[str]:
-        tests = [
-            ("book", URLS["books_info"].format(uuid=uuid)),
-            ("audiobook", URLS["audiobooks_info"].format(uuid=uuid)),
-            ("comicbook", URLS["comicbooks_info"].format(uuid=uuid)),
-            ("series", URLS["series_parts"].format(uuid=uuid)),
-        ]
-        for rtype, url in tests:
-            try:
-                info = await self.downloader.api_get(url)
-                if rtype == "series" and info.get("parts") is not None:
-                    return "series"
-                elif info.get(rtype):
-                    return rtype
-            except Exception:
-                continue
-        return None
-
-    async def process_single_resource(self, uuid: str, content_type: str):
-        if content_type == "audiobook" and not await self.ensure_audio_ready():
-            return
-
-        info, metadata = await self.downloader.get_resource_info(uuid, content_type)
-        if not self.downloader.check_availability(info, content_type):
-            console.print(f"[red]{t('skipped')}:[/red] {metadata.get('title', t('unknown'))}")
-            return
-
-        resource = {
-            "uuid": uuid,
-            "resource_type": content_type,
-            "title": metadata.get("title", ""),
-            "authors": metadata.get("authors", []),
-            "series_list": metadata.get("series_list", []),
-        }
-
-        series_list = metadata.get("series_list", [])
-        title = metadata.get("title", t("unknown"))
-        series_info = ""
-        if series_list:
-            s = series_list[0]
-            if s.get("title"):
-                series_info = f" ({t('main.series_label')} \"{s.get('title', '')}\")"
-
-        console.print(f"\n[cyan]{t('main.loading')} {DOWNLOAD_TYPE_NAMES.get(content_type, content_type)}: {title}{series_info}[/cyan]")
-
-        last_exception: Optional[Exception] = None
-        for attempt in range(1, DOWNLOAD_RETRY_ATTEMPTS + 1):
-            last_exception = None
-            try:
-                if content_type == "comicbook":
-                    ok = await self.comics.download(resource, verbose=True)
-                elif content_type == "audiobook":
-                    ok = await self.audiobooks.download(resource, metadata, verbose=True)
-                else:
-                    ok = await self.books.download(resource, metadata, verbose=True)
-                if ok:
-                    return
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 404:
-                    console.print(f"[red]{t('skipped_404')}:[/red] {title}")
-                    return
-                last_exception = e
-            except Exception as e:
-                last_exception = e
-
-            if attempt < DOWNLOAD_RETRY_ATTEMPTS:
-                console.print(
-                    f"[yellow]{t('retry')} {attempt + 1}/{DOWNLOAD_RETRY_ATTEMPTS}...[/yellow]"
-                )
-                await asyncio.sleep(DOWNLOAD_RETRY_DELAY)
-
-        if last_exception:
-            console.print(f"[red]{t('error')}: {last_exception}[/red]")
-
-    async def _download_batch(self, items: List[dict], content_type: str, plural: str) -> Tuple[int, List[str]]:
-        label = CONTENT_TYPE_LABELS.get(content_type, t("book"))
-        total = len(items)
-        succeeded = 0
-        failed = []
-
-        console.print(f"\n[cyan]{t('main.downloading')} {plural} ({total} {t('main.items')})...[/cyan]")
-        for i, book in enumerate(items, 1):
-            book_title = book.get('title', t('unknown'))
-            console.print(f"[cyan]{label} {pad_number(i, total)}/{total}: {book_title}[/cyan]", end='')
-
-            ok = await self.download_resource(book, content_type)
-
-            if ok:
-                succeeded += 1
-                if content_type != "audiobook":
-                    console.print("   [green]✓[/green]")
-            else:
-                failed.append(book_title)
-        return succeeded, failed
-
-    @staticmethod
-    def _print_batch_summary(succeeded: int, total: int, failed: List[str]):
-        if failed:
-            console.print(f"\n[yellow]{t('main.done')}: {succeeded}/{total}. {t('main.failed')}:[/yellow]")
-            for title in failed:
-                console.print(f"  [red]✗[/red] {title}")
-        else:
-            console.print(f"[bold green]✓ {t('main.all_downloaded')}[/bold green]")
-
-    async def process_series(self, series_uuid: str):
-        temp_title = ""
-        try:
-            series_meta_data = await self.downloader.api_get(f"{BASE_URL}/series/{series_uuid}")
-            s_obj = series_meta_data.get("series", series_meta_data)
-            if isinstance(s_obj, dict) and s_obj.get("title"):
-                temp_title = f"\"{s_obj['title']}\" "
-        except Exception:
-            pass
-
-        console.print(f"[dim]{t('main.series_list')} {temp_title}...[/dim]")
-        books = await self.downloader.get_series_books(series_uuid)
-        if not books:
-            console.print(f"[red]{t('main.series_not_found')}[/red]")
-            return
-
-        unique_authors = {
-            self.downloader.format_author_name(b["authors"][0]).strip().lower()
-            for b in books
-            if b.get("authors") and b["authors"][0].strip()
-        }
-        is_multi_author = len(unique_authors) > 1
-        if is_multi_author:
-            series_title = await self.downloader.get_series_title(series_uuid, books)
-            for b in books:
-                b["multi_author_series"] = series_title
-                b["multi_author_series_uuid"] = series_uuid
-
-        books_by_type = {}
-        for book in books:
-            rtype = book.get("resource_type")
-            if not rtype:
-                continue
-            books_by_type.setdefault(rtype, []).append(book)
-        if not books_by_type:
-            console.print(f"[red]{t('main.types_not_found')}[/red]")
-            return
-
-        console.print(f"\n[bold]{t('main.series_composition')}[/bold]")
-        for rtype, items in books_by_type.items():
-            console.print(f"  {TYPE_NAMES_ICON.get(rtype, rtype)}: {len(items)} {t('main.items')}")
-
-        if len(books_by_type) == 1:
-            content_type = list(books_by_type.keys())[0]
-            filtered = books_by_type[content_type]
-            console.print(f"\n[cyan]{t('main.series_only')} {TYPE_NAMES_ICON.get(content_type, content_type)}[/cyan]")
-        else:
-            choices = []
-            display_map = {}
-            for i, (rtype, items) in enumerate(books_by_type.items(), 1):
-                console.print(f"{i}. {TYPE_NAMES_ICON.get(rtype, rtype)} ({len(items)} {t('main.items')})")
-                display_map[str(i)] = rtype
-                choices.append(str(i))
-            console.print(f"0. {t('exit')}")
-            choices.append("0")
-            selected = Prompt.ask(t("main.select_type"), choices=choices)
-            if selected == "0":
-                return
-            content_type = display_map[selected]
-            filtered = books_by_type[content_type]
-
-        if content_type == "audiobook" and not await self.ensure_audio_ready():
-            return
-
-        plural = CONTENT_TYPE_PLURAL.get(content_type, t("book_plural"))
-
-        table = Table(title=f"{t('main.series_table')} ({len(filtered)} {t('main.items')})")
-        table.add_column(t("main.number"), justify="right", style="cyan")
-        table.add_column(t("main.title"), style="green")
-        for i, book in enumerate(filtered, 1):
-            authors = book.get("authors", [])
-            table.add_row(str(i), f"{book.get('series_position', '--')} - {book.get('title', t('unknown'))} ({authors[0] if authors else ''})")
-        console.print(table)
-
-        console.print(f"\n[bold]{t('main.options')}[/bold]")
-        console.print(f"[yellow]*[/yellow] - {t('main.download_all')}")
-        console.print(f"[yellow]0[/yellow] - {t('exit').lower()}")
-        console.print(f"{t('main.enter_book_number')} (1-{len(filtered)})")
-        selected = Prompt.ask(t("main.select"))
-        if selected == "0":
-            return
-
-        if selected == "*":
-            succeeded, failed = await self._download_batch(filtered, content_type, plural)
-            self._print_batch_summary(succeeded, len(filtered), failed)
-            return
-
-        try:
-            index = int(selected) - 1
-            if 0 <= index < len(filtered):
-                selected_book = filtered[index]
-                label = CONTENT_TYPE_LABELS.get(content_type, t("book"))
-                console.print(f"[cyan]{label}: {selected_book.get('title', t('unknown'))}[/cyan]", end='')
-                ok = await self.download_resource(selected_book, content_type)
-                if ok and content_type != "audiobook":
-                    console.print("   [green]✓[/green]")
-            else:
-                console.print(f"[red]{t('main.invalid_book_number')}[/red]")
-        except ValueError:
-            console.print(f"[red]{t('main.invalid_choice')}[/red]")
-
-    async def process_author(self, author_uuid: str):
-        console.print(f"[dim]{t('main.author_list')}[/dim]")
-        type_config = {
-            "book": ("📚 EPUB", URLS["author_books"].format(uuid=author_uuid), "books"),
-            "audiobook": (f"🎧 {t('audiobook')}", URLS["author_audiobooks"].format(uuid=author_uuid), "audiobooks"),
-            "comicbook": (f"🎨 {t('comic')}", URLS["author_comicbooks"].format(uuid=author_uuid), "comicbooks"),
-        }
-
-        books_count = {}
-        for rtype, (name, url, item_key) in type_config.items():
-            try:
-                items = await self.downloader.get_paginated_items(url, item_key)
-                count = len(items)
-                books_count[rtype] = {"count": count, "type_name": name, "items": items}
-            except Exception as e:
-                console.print(f"[dim red]{t('error')} {name}: {e}[/dim red]")
-                books_count[rtype] = {"count": 0, "type_name": name, "items": []}
-
-        total = sum(v["count"] for v in books_count.values())
-        if total == 0:
-            console.print(f"[red]{t('main.author_not_found')}[/red]")
-            return
-
-        console.print(f"\n[bold]{t('main.author_found')} {total}[/bold]")
-        choices = []
-        display_map = {}
-        for i, (rtype, info) in enumerate([(k, v) for k, v in books_count.items() if v["count"] > 0], 1):
-            console.print(f"{i}. {info['type_name']} ({info['count']} {t('main.items')})")
-            display_map[str(i)] = (rtype, info["items"])
-            choices.append(str(i))
-        console.print(f"0. {t('exit')}")
-        choices.append("0")
-        selected = Prompt.ask(f"\n[bold]{t('main.select_content')}[/bold]", choices=choices)
-        if selected == "0":
-            return
-        content_type, items = display_map[selected]
-
-        if content_type == "audiobook" and not await self.ensure_audio_ready():
-            return
-
-        plural = CONTENT_TYPE_PLURAL.get(content_type, t("book_plural"))
-
-        books = []
-        seen_uuids = set()
-        for item in items:
-            resource = item.get("book") or item.get("audiobook") or item.get("comicbook") or item
-            res_uuid = resource.get("uuid", "")
-            if not res_uuid or res_uuid in seen_uuids:
-                continue
-            seen_uuids.add(res_uuid)
-            books.append({
-                "uuid": res_uuid,
-                "title": resource.get("title", t("unknown")),
-                "authors": self.downloader.extract_authors(resource),
-                "resource_type": content_type,
-            })
-
-        succeeded, failed = await self._download_batch(books, content_type, plural)
-        self._print_batch_summary(succeeded, len(books), failed)
-
-    async def _download_once(self, resource: dict, content_type: str) -> bool:
-        if content_type == "book":
-            return await self.books.download(resource)
-        elif content_type == "audiobook":
-            return await self.audiobooks.download(resource)
-        elif content_type == "comicbook":
-            return await self.comics.download(resource)
-        else:
-            console.print(f"[yellow]{t('unknown_type')}: {content_type}[/yellow]")
-            return False
-
-    async def download_resource(self, resource: dict, content_type: str) -> bool:
-        last_exception: Optional[Exception] = None
-        for attempt in range(1, DOWNLOAD_RETRY_ATTEMPTS + 1):
-            last_exception = None
-            try:
-                if await self._download_once(resource, content_type):
-                    return True
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 404:
-                    console.print(f"   [red]✗ {t('skipped_404')}[/red]")
-                    return False
-                last_exception = e
-                console.print(f"   [red]✗   {t('unavailable')}[/red]")
-            except Exception as e:
-                last_exception = e
-                console.print(f"   [red]✗   {t('unavailable')}[/red]")
-
-            if attempt < DOWNLOAD_RETRY_ATTEMPTS:
-                title = resource.get("title", t("unknown"))
-                console.print(
-                    f"[yellow]  {t('main.download_retry')} {attempt + 1}/{DOWNLOAD_RETRY_ATTEMPTS} "
-                    f"{t('main.retry_for')} \"{title}\"...[/yellow]",
-                    end='',
-                )
-                await asyncio.sleep(DOWNLOAD_RETRY_DELAY)
-
-        if last_exception:
-            console.print(f"[red]{t('error')}: {last_exception}[/red]")
-        return False
-
-    async def run(self, url: Optional[str] = None):
-        args = sys.argv[1:]
-        url_arg = None
-        metadata_only = False
-        metadata_format = "json"
-        index = 0
-        while index < len(args):
-            arg = args[index]
-            if arg.startswith("--lang="):
-                set_language(arg.split("=", 1)[1])
-            elif arg == "--lang" and index + 1 < len(args):
-                set_language(args[index + 1])
-                index += 1
-            elif arg == "--metadata-only":
-                metadata_only = True
-            elif arg == "--metadat-only":
-                metadata_only = True
-            elif arg.startswith("--metadata-format="):
-                metadata_format = arg.split("=", 1)[1].strip().lower()
-            elif arg == "--metadata-format" and index + 1 < len(args):
-                metadata_format = args[index + 1].strip().lower()
-                index += 1
-            elif arg == "--json-events":
-                os.environ["YABOOK_JSON_EVENTS"] = "1"
-            elif arg == "--max_bitrate":
-                self.downloader.bitrate_mode = "max_bit_rate"
-                self.bitrate_set = True
-            elif arg == "--min_bitrate":
-                self.downloader.bitrate_mode = "min_bit_rate"
-                self.bitrate_set = True
-            elif not arg.startswith("--"):
-                url_arg = arg
-            index += 1
-
-        if url:
-            value = url
-        elif url_arg:
-            value = url_arg
-        else:
-            console.print(f"[bold]{t('main.usage')}[/bold] python main.py [OPTIONS] [UUID or LINK]\n")
-            console.print(f"[bold]{t('main.parameters')}[/bold]")
-            console.print(f"  --lang ru|en      Language")
-            console.print(f"  --max_bitrate    {t('main.max_bitrate')}")
-            console.print(f"  --min_bitrate    {t('main.min_bitrate')}")
-            console.print(f"  --metadata-only  {t('main.metadata_only')}")
-            console.print(f"  --metadata-format json|text  {t('main.metadata_format')}")
-            console.print(f"\n[bold]{t('main.link_may_be')}[/bold]")
-            console.print(f"  {t('book').lower()}        https://books.yandex.ru/books/UUID")
-            if self.ffmpeg_available:
-                console.print(f"  {t('audiobook').lower()}   https://books.yandex.ru/audiobooks/UUID")
-            else:
-                console.print(f"  audiobook   https://books.yandex.ru/audiobooks/UUID [red]- {t('main.ffmpeg_required')}[/red]")
-            console.print(f"  {t('comic').lower()}       https://books.yandex.ru/comicbooks/UUID")
-            console.print("  series       https://books.yandex.ru/series/UUID")
-            console.print("  author       https://books.yandex.ru/authors/UUID")
-            console.print(f"\n[bold]{t('main.examples')}[/bold]")
-            console.print("  python main.py AbCd1234")
-            console.print("  python main.py --min_bitrate https://books.yandex.ru/audiobooks/AbCd1234")
-            console.print(f"  python main.py ({t('main.interactive')})\n")
-            value = input("> ").strip()
-            if not value:
-                return
-
-        content_type, uuid = self.parse_input_url(value)
-        if not uuid:
-            console.print(f"[red]{t('main.resource_not_recognized')}[/red]")
-            return
-        if not content_type:
-            content_type = await self.determine_resource_type(uuid)
-            if not content_type:
-                console.print(f"[red]{t('main.resource_type_not_found')}[/red]")
-                return
-
-        if metadata_format not in ("json", "text"):
-            console.print("[red]Invalid metadata format. Use json or text.[/red]")
-            return
-
-        if metadata_only:
-            info, metadata = await self.downloader.get_resource_info(uuid, content_type)
-            if not info:
-                emit("failed", error="Unavailable")
-                console.print(f"[red]{t('main.resource_type_not_found')}[/red]")
-                return
-            self.print_metadata(metadata, metadata_format)
-            return
-
-        type_name = RESOURCE_TYPE_NAMES.get(content_type, content_type)
-        console.print(f"[cyan]{t('main.type_detected')}: {type_name}[/cyan]")
-        emit("progress", stage="reading_info")
-        if self.bitrate_set:
-            name = t("main.maximum") if self.downloader.bitrate_mode == "max_bit_rate" else t("main.minimum")
-            console.print(f"[cyan]{t('main.audio_quality')}: {name}[/cyan]")
-
-        try:
-            if content_type == "authors":
-                await self.process_author(uuid)
-            elif content_type == "series":
-                await self.process_series(uuid)
-            elif content_type in ("book", "audiobook", "comicbook"):
-                await self.process_single_resource(uuid, content_type)
-            else:
-                console.print(f"[red]{t('main.unsupported_type')}: {content_type}[/red]")
-        except SystemExitException:
-            console.print(f"[yellow]{t('exit')}...[/yellow]")
-
-
-async def main():
-    log_level = getattr(logging, LOG_LEVEL, logging.INFO)
-    if not isinstance(log_level, int):
-        log_level = logging.INFO
-    metadata_mode = "--metadata-only" in sys.argv or "--metadat-only" in sys.argv
-    if metadata_mode:
+from src.utils.progress import emit, json_events_enabled
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Yandex Books downloader")
+    parser.add_argument("url", nargs="?", help="UUID or Yandex Books URL")
+    parser.add_argument("--lang", "--language", choices=("ru", "en"), default=None)
+    parser.add_argument("--json-events", action="store_true")
+    parser.add_argument(
+        "--include-logs",
+        action="store_true",
+        help="Include HTTP/application logs on stderr",
+    )
+    parser.add_argument("--max_bitrate", action="store_true")
+    parser.add_argument("--min_bitrate", action="store_true")
+    parser.add_argument("--metadata-only", "--metadat-only", dest="metadata_only", action="store_true")
+    parser.add_argument("--metadata-format", choices=("json", "text"), default="json")
+    return parser
+
+
+def error_code(exc: BaseException) -> str:
+    if isinstance(exc, FFmpegNotAvailableError):
+        return "ffmpeg_not_available"
+    if isinstance(exc, AuthenticationError):
+        return "authentication_failed"
+    if isinstance(exc, ResourceNotFoundError):
+        return "resource_not_found"
+    if isinstance(exc, ResourceUnavailableError):
+        return "resource_unavailable"
+    if isinstance(exc, ChapterDownloadFailed):
+        return "chapter_download_failed"
+    if isinstance(exc, NetworkError):
+        return "network_error"
+    if isinstance(exc, DownloadError):
+        return "download_failed"
+    return "unexpected_error"
+
+
+async def run() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+
+    if args.lang:
+        set_language(args.lang)
+    if args.json_events:
+        os.environ["YABOOK_JSON_EVENTS"] = "1"
+    include_logs = args.include_logs or os.getenv(
+        "YABOOK_INCLUDE_LOGS", ""
+    ).strip().lower() in {"1", "true", "yes"}
+
+    if json_events_enabled() and not include_logs:
         root_logger = logging.getLogger()
         root_logger.handlers.clear()
         root_logger.addHandler(logging.NullHandler())
         logging.disable(logging.CRITICAL)
+    elif include_logs:
+        setup_logger(log_json=json_events_enabled(), level=getattr(logging, "INFO"))
     else:
-        setup_logger(log_json=LOG_JSON or json_events_enabled(), level=log_level)
+        setup_logger(log_json=False)
 
     app = YaBooksApp()
-    await app.initialize()
     try:
-        await app.run()
+        await app.initialize()
+
+        if args.max_bitrate:
+            app.downloader.bitrate_mode = "max_bit_rate"
+            app.bitrate_set = True
+        elif args.min_bitrate:
+            app.downloader.bitrate_mode = "min_bit_rate"
+            app.bitrate_set = True
+
+        await app.run(
+            args.url,
+            metadata_only=args.metadata_only,
+            metadata_format=args.metadata_format,
+        )
+        return 0
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        if json_events_enabled():
+            emit("failed", error_code="cancelled", error="Download cancelled")
+        return 130
+    except Exception as exc:
+        if json_events_enabled():
+            emit("failed", error_code=error_code(exc), error=str(exc))
+        else:
+            raise
+        return 1
     finally:
         await app.close()
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        console.print(f"\n[yellow]{t('main.stopped')}[/yellow]")
-    except SystemExitException:
-        console.print(f"[yellow]{t('exit')}...[/yellow]")
-    except Exception as e:
-        console.print(f"\n[red]{t('main.critical_error')}: {e}[/red]")
+    raise SystemExit(asyncio.run(run()))

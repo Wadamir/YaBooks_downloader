@@ -7,8 +7,14 @@ from rich.console import Console
 from src.config import HEADERS, BASE_URL
 from src.i18n import t
 from src.utils.progress import console_output_file
+from src.errors import AuthenticationError
 
 console = Console(file=console_output_file())
+
+
+async def get_auth_token_async() -> str:
+    """Get or refresh the authentication token on the main event-loop thread."""
+    return get_auth_token()
 
 
 def get_auth_token() -> str:
@@ -17,12 +23,18 @@ def get_auth_token() -> str:
     if env_token:
         return env_token
 
-    token_file = Path("token.txt")
-    
-    if token_file.exists():
-        token = token_file.read_text(encoding="utf-8").strip()
-        if token:
-            return token
+    project_dir = Path(__file__).resolve().parent.parent
+    token_candidates = (
+        Path.cwd() / "token.txt",
+        project_dir / "token.txt",
+    )
+    token_file = next((path for path in token_candidates if path.is_file()), project_dir / "token.txt")
+
+    for candidate in token_candidates:
+        if candidate.is_file():
+            token = candidate.read_text(encoding="utf-8").strip()
+            if token:
+                return token
     
     if HEADERS.get('auth-token'):
         return HEADERS['auth-token']
@@ -71,7 +83,7 @@ def run_auth_webview() -> Optional[str]:
         return getattr(window, "auth_token", None)
     except ImportError:
         console.print(f"[yellow]{t('auth.pywebview_missing')}[/yellow]")
-        return None
+        raise AuthenticationError(t("auth.pywebview_missing"))
     except Exception as e:
         console.print(f"[red]{t('auth.window_error')}: {e}[/red]")
-        return None
+        raise AuthenticationError(f"{t('auth.window_error')}: {e}") from e

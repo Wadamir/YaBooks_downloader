@@ -14,9 +14,11 @@ from rich.console import Console
 from src.config import URLS
 from src.config import FFMPEG_TIMEOUT
 from .base import YandexBooksDownloader
-from ..utils.progress import emit, json_events_enabled, console_output_file
+from ..utils.progress import console_output_file
 from ..utils.utils import SystemExitException
 from ..i18n import t
+from ..errors import ChapterDownloadFailed, DownloadError, ResourceUnavailableError
+from ..stages import DownloadStage
 
 console = Console(file=console_output_file())
 
@@ -28,7 +30,13 @@ class AudiobooksDownloader:
     def ask_bitrate(self) -> str:
         return "min_bit_rate"
 
-    async def download(self, resource: dict, metadata: Optional[dict] = None, verbose: bool = False) -> bool:
+    async def download(
+        self,
+        resource: dict,
+        metadata: Optional[dict] = None,
+        verbose: bool = False,
+        context=None,
+    ) -> bool:
         uuid = resource["uuid"]
         if not metadata:
             info, metadata = await self.downloader.get_resource_info(uuid, "audiobook")
@@ -38,7 +46,7 @@ class AudiobooksDownloader:
                     console.print(f"[red]{t('skipped')}:[/red] {title}")
                 else:
                     console.print(f"[red]   ✗   {t('unavailable')}[/red]")
-                return False
+                raise ResourceUnavailableError(title)
         
         if metadata.get("series_list"):
             series_uuid = metadata["series_list"][0].get("uuid")
@@ -52,34 +60,15 @@ class AudiobooksDownloader:
                                 if book.get("uuid") == uuid:
                                     series["position_label"] = str(i)
                                     break
-                except Exception:
-                    pass
+                except Exception as exc:
+                    raise DownloadError(str(exc)) from exc
         
         playlist_url = URLS["audiobook_playlist"].format(uuid=uuid)
-        try:
-            playlist_data = await self.downloader.api_get(playlist_url)
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code == 404:
-                raise
-            if verbose:
-                console.print(f"\n[red]{t('audio.playlist_error')}:[/red] {e}")
-            else:
-                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
-            return False
-        except Exception as e:
-            if verbose:
-                console.print(f"\n[red]{t('audio.playlist_error')}:[/red] {e}")
-            else:
-                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
-            return False
+        playlist_data = await self.downloader.api_get(playlist_url)
         
         tracks = playlist_data.get("tracks", [])
         if not tracks:
-            if verbose:
-                console.print(f"\n[red]{t('audio.tracks_not_found')}[/red]")
-            else:
-                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
-            return False
+            raise ResourceUnavailableError(t("audio.tracks_not_found"))
         
         tracks.sort(key=lambda x: x.get("number", 0))
         
@@ -109,11 +98,7 @@ class AudiobooksDownloader:
                 })
         
         if not chapters_info:
-            if verbose:
-                console.print(f"\n[red]{t('audio.links_not_found')}[/red]")
-            else:
-                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
-            return False
+            raise ResourceUnavailableError(t("audio.links_not_found"))
         
         title = resource.get("title", t("unknown_title"))
         authors = resource.get("authors", [])
@@ -142,66 +127,54 @@ class AudiobooksDownloader:
         
         cover_data = None
         if cover_url:
-            try:
-                cover_data = await self.downloader.download_file_content(cover_url)
-            except Exception:
-                pass
+            cover_data = await self.downloader.download_file_content(cover_url)
         
         temp_dir = path.parent / f"temp_{uuid}"
         temp_dir.mkdir(parents=True, exist_ok=True)
 
         authors = metadata.get("authors") or []
         narrators = metadata.get("narrators") or []
-        emit(
-            "metadata",
-            title=metadata.get("title") or title,
-            author=", ".join(authors) if authors else None,
-            description=metadata.get("annotation"),
-            cover_url=cover_url,
-            series=(metadata.get("series_list") or [{}])[0].get("title")
-            if metadata.get("series_list")
-            else None,
-            publisher=(metadata.get("publishers") or [None])[0],
-            isbn=metadata.get("isbn"),
-            genres=metadata.get("genres"),
-            year=self._extract_year(metadata.get("publication_date")),
-            narrator=", ".join(narrators) if narrators else None,
-        )
+        if context is not None:
+            context.on_progress(
+                DownloadStage.INFO_READY,
+                {
+                    "title": metadata.get("title") or title,
+                    "author": ", ".join(str(author) for author in authors),
+                    "duration": sum(int(chapter.get("duration", 0)) for chapter in chapters_info),
+                    "description": metadata.get("annotation"),
+                    "cover_url": cover_url,
+                    "series": (metadata.get("series_list") or [{}])[0].get("title")
+                    if metadata.get("series_list") else None,
+                    "publisher": (metadata.get("publishers") or [None])[0],
+                    "isbn": metadata.get("isbn"),
+                    "genres": metadata.get("genres"),
+                    "year": self._extract_year(metadata.get("publication_date")),
+                    "narrator": ", ".join(narrators) if narrators else None,
+                },
+            )
+            context.on_progress(
+                DownloadStage.DOWNLOADING,
+                {
+                    "done": 0,
+                    "total": len(chapters_info),
+                    "downloaded_bytes": 0,
+                    "total_bytes": 0,
+                    "percent": 0.0,
+                    "eta_seconds": None,
+                },
+            )
         
         if not verbose:
             console.print()
         console.print(f"   [cyan]{t('audio.downloading_chapters')} ({len(chapters_info)} {t('main.items')})...[/cyan]")
-        emit("progress", stage="downloading_chapters", done=0, total=len(chapters_info))
-        audio_files, successful_chapters = await self._download_chapters(chapters_info, temp_dir)
+        audio_files, successful_chapters = await self._download_chapters(chapters_info, temp_dir, context)
         
         if not audio_files:
-            console.print(f"\n   [red]{t('audio.no_chapters')}[/red]")
-            emit("failed", error="No chapters could be downloaded")
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            return False
-
-        if len(audio_files) != len(chapters_info):
-            missing = len(chapters_info) - len(audio_files)
-            error = f"Could not download {missing} of {len(chapters_info)} chapters"
-            console.print(f"\n   [red]{error}[/red]")
-            emit(
-                "failed",
-                error=error,
-                downloaded=len(audio_files),
-                total=len(chapters_info),
-            )
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            return False
+            raise DownloadError(t("audio.no_chapters"))
         
         console.print(f"   [cyan]{t('audio.merging')}[/cyan]")
-        emit("progress", stage="merging_audiobook")
-        emit("merge_started", chapters=len(audio_files))
-        emit(
-            "download_lifecycle",
-            kind="merge",
-            status="start",
-            chapters=len(audio_files),
-        )
+        if context is not None:
+            context.on_progress(DownloadStage.MERGING)
         success = await self.merge_chapters(audio_files, successful_chapters, m4b_path, cover_data, metadata)
         
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -209,41 +182,18 @@ class AudiobooksDownloader:
         if success and m4b_path.exists():
             file_size = m4b_path.stat().st_size
             console.print(f"[green]{t('audio.downloaded')}   ✓   ({file_size / 1024 / 1024:.1f} MB)[/green]")
-            emit(
-                "download_lifecycle",
-                kind="merge",
-                status="finish",
-                success=True,
-                chapters=len(audio_files),
-                file_path=str(m4b_path.resolve()),
-                size_bytes=file_size,
-            )
-            emit("completed", file_path=str(m4b_path.resolve()), size_bytes=file_size)
-            emit(
-                "download_lifecycle",
-                kind="audiobook",
-                status="finish",
-                success=True,
-                title=metadata.get("title", t("unknown")),
-                file_path=str(m4b_path.resolve()),
-                size_bytes=file_size,
-                message=f"{t('audio.downloaded')} ({file_size / 1024 / 1024:.1f} MB)",
-            )
+            if context is not None:
+                context.output_path = m4b_path
             return True
         else:
-            console.print(f"\n   [red]{t('audio.create_m4b_error')}[/red]")
-            emit(
-                "download_lifecycle",
-                kind="merge",
-                status="finish",
-                success=False,
-                chapters=len(audio_files),
-                error="Could not create M4B file",
-            )
-            emit("failed", error="Could not create M4B file")
-            return False
+            raise DownloadError(t("audio.create_m4b_error"))
 
-    async def _download_chapters(self, chapters_info: List[dict], temp_dir: Path) -> Tuple[List[Path], List[dict]]:
+    async def _download_chapters(
+        self,
+        chapters_info: List[dict],
+        temp_dir: Path,
+        context=None,
+    ) -> Tuple[List[Path], List[dict]]:
         total = len(chapters_info)
         done_count = 0
         download_started_at = asyncio.get_running_loop().time()
@@ -257,18 +207,6 @@ class AudiobooksDownloader:
                 chapter_file = temp_dir / f"{t('chapter_prefix')}_{chapter_num:02d}.m4a"
                 result = None
                 last_error = None
-                emit(
-                    "chapter_started",
-                    chapter=chapter["title"],
-                    number=chapter["number"],
-                )
-                emit(
-                    "download_lifecycle",
-                    kind="chapter",
-                    status="start",
-                    chapter=chapter["title"],
-                    number=chapter["number"],
-                )
                 for attempt in range(1, 3):
                     try:
                         download_stats = await self.downloader.download_file_sequential(
@@ -283,25 +221,6 @@ class AudiobooksDownloader:
                                     asyncio.get_running_loop().time() - download_started_at,
                                     0.001,
                                 )
-                                emit(
-                                    "chapter_speed",
-                                    chapter=chapter["title"],
-                                    number=chapter["number"],
-                                    bytes=download_stats["bytes"],
-                                    elapsed_seconds=round(download_stats["elapsed_seconds"], 2),
-                                    bytes_per_second=round(download_stats["bytes_per_second"]),
-                                    megabytes_per_second=round(
-                                        download_stats["bytes_per_second"] / 1024 / 1024,
-                                        3,
-                                    ),
-                                    total_bytes=downloaded_bytes,
-                                    average_bytes_per_second=round(downloaded_bytes / elapsed),
-                                    average_megabytes_per_second=round(
-                                        downloaded_bytes / elapsed / 1024 / 1024,
-                                        3,
-                                    ),
-                                    elapsed_seconds_total=round(elapsed, 2),
-                                )
                             break
                     except Exception as e:
                         last_error = e
@@ -309,59 +228,58 @@ class AudiobooksDownloader:
                             console.print(
                                 f"\n   [yellow]{t('audio.retry_download')} {chapter['title']}...[/yellow]"
                             )
-                            emit(
-                                "chapter_retry",
-                                chapter=chapter["title"],
-                                number=chapter["number"],
-                                attempt=attempt + 1,
-                                error=str(e),
-                            )
                 if result is None:
                     console.print(
                         f"\n   [yellow]{t('audio.download_error')} {chapter['title']}:[/yellow] "
                         f"{last_error or 'empty chapter file'}"
                     )
-                    emit(
-                        "chapter_failed",
-                        chapter=chapter["title"],
-                        number=chapter["number"],
-                    )
-                    emit(
-                        "download_lifecycle",
-                        kind="chapter",
-                        status="finish",
-                        success=False,
-                        chapter=chapter["title"],
-                        number=chapter["number"],
-                        bytes=0,
-                        error=str(last_error or "empty chapter file"),
-                    )
+                    error = last_error or DownloadError("empty chapter file")
+                    return None, {
+                        "chapter": chapter,
+                        "number": chapter["number"],
+                        "title": chapter["title"],
+                        "error": str(error),
+                        "exception": error,
+                        "total": total,
+                    }
                 else:
                     done_count += 1
                     console.print(f"   [dim]{t('chapters_downloaded')}: {done_count}/{total}[/dim]", end='\r')
-                    emit("progress", stage="downloading_chapters", done=done_count, total=total)
-                    emit(
-                        "chapter_completed",
-                        chapter=chapter["title"],
-                        number=chapter["number"],
-                        bytes=chapter_file.stat().st_size,
-                    )
-                    emit(
-                        "download_lifecycle",
-                        kind="chapter",
-                        status="finish",
-                        success=True,
-                        chapter=chapter["title"],
-                        number=chapter["number"],
-                        bytes=chapter_file.stat().st_size,
-                    )
+                    if context is not None:
+                        elapsed = max(
+                            asyncio.get_running_loop().time() - download_started_at,
+                            0.001,
+                        )
+                        percent = done_count / total * 100.0
+                        eta = ((elapsed / done_count) * (total - done_count)) if done_count else None
+                        context.on_progress(
+                            DownloadStage.DOWNLOADING,
+                            {
+                                "done": done_count,
+                                "total": total,
+                                "downloaded_bytes": downloaded_bytes,
+                                "total_bytes": downloaded_bytes,
+                                "percent": round(percent, 2),
+                                "eta_seconds": round(eta, 2) if eta is not None else None,
+                            },
+                        )
                 return result
 
         results = await asyncio.gather(*[_download_one(c) for c in chapters_info])
         console.print(" " * 40, end='\r')
 
-        audio_files = [r[0] for r in results if r]
-        successful_chapters = [r[1] for r in results if r]
+        audio_files = [r[0] for r in results if r and r[0]]
+        successful_chapters = [r[1] for r in results if r and r[0]]
+        failed_chapters = [r[1] for r in results if r and r[0] is None]
+
+        if failed_chapters:
+            first_failure = failed_chapters[0]["exception"]
+            error = ChapterDownloadFailed(failed_chapters, first_failure)
+            console.print(
+                f"\n   [red]{error}[/red]"
+            )
+            raise error
+
         return audio_files, successful_chapters
 
     @staticmethod
@@ -383,7 +301,7 @@ class AudiobooksDownloader:
             stdout, _ = await process.communicate()
             return float(stdout.decode().strip())
         except Exception:
-            return 0.0
+            raise DownloadError(f"Could not read audio duration: {path}")
 
     async def merge_chapters(
         self, 
@@ -515,25 +433,22 @@ class AudiobooksDownloader:
             except asyncio.TimeoutError:
                 process.kill()
                 await process.communicate()
-                console.print(f"\n   [red]{t('ffmpeg.timeout')}[/red]")
-                return False
+                raise DownloadError(t("ffmpeg.timeout"))
             
             if process.returncode == 0 and temp_output.exists() and temp_output.stat().st_size > 0:
                 if output_path.exists():
                     output_path.unlink()
                 temp_output.rename(output_path)
-                emit(
-                    "merge_completed",
-                    file_path=str(output_path.resolve()),
-                    size_bytes=output_path.stat().st_size,
-                )
                 return True
             else:
-                return False
+                raise DownloadError(
+                    f"FFmpeg merge failed with exit code {process.returncode}"
+                )
                     
         except Exception as e:
-            console.print(f"\n   [red]{t('ffmpeg.merge_error')}:[/red] {e}")
-            return False
+            if isinstance(e, DownloadError):
+                raise
+            raise DownloadError(f"{t('ffmpeg.merge_error')}: {e}") from e
         finally:
             for temp_file in [filelist_path, chapters_metadata_path, cover_path, temp_output]:
                 if temp_file.exists():

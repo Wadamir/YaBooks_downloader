@@ -57,7 +57,7 @@ def setup_logger(log_json: bool = True, level: int = logging.INFO) -> None:
     root_logger.setLevel(level)
     root_logger.handlers.clear()
 
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(sys.stderr)
 
     if log_json:
         handler.setFormatter(JsonFormatter())
