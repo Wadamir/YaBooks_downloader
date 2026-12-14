@@ -9,6 +9,7 @@ from ebooklib import epub
 from rich.console import Console
 
 from src.config import URLS
+from src.i18n import t
 from .base import YandexBooksDownloader
 
 console = Console()
@@ -24,7 +25,7 @@ class BooksDownloader:
         info = None
         if not metadata:
             if verbose:
-                console.print("[dim]Получение сведений о книге...[/dim]")
+                console.print(f"[dim]{t('books.getting_info')}[/dim]")
             info, metadata = await self.downloader.get_resource_info(uuid, "book")
         else:
             try:
@@ -33,15 +34,15 @@ class BooksDownloader:
                 pass
         
         if info and not self.downloader.check_availability(info, "book"):
-            title = metadata.get('title', 'Unknown') if metadata else resource.get('title', 'Unknown')
+            title = metadata.get('title', t('unknown')) if metadata else resource.get('title', t('unknown'))
             if verbose:
-                console.print(f"[red]Пропуск (недоступна):[/red] {title}")
+                console.print(f"[red]{t('skipped')}:[/red] {title}")
             else:
-                console.print(f"[red]   ✗   (недоступна)[/red]")
+                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
             return False
         
-        title = metadata.get("title", "Неизвестное название")
-        default_author = metadata.get("authors", ["Неизвестный автор"])[0] if metadata.get("authors") else "Неизвестный автор"
+        title = metadata.get("title", t("unknown_title"))
+        default_author = metadata.get("authors", [t("unknown_author")])[0] if metadata.get("authors") else t("unknown_author")
 
         root_folder, series_name, series_position, is_series_root = self.downloader.resolve_book_hierarchy(
             resource, metadata, default_author
@@ -62,12 +63,12 @@ class BooksDownloader:
         try:
             content_url = URLS["book_content"].format(uuid=uuid)
             if verbose:
-                console.print("[dim]Скачивание книги...[/dim]")
+                console.print(f"[dim]{t('books.downloading')}[/dim]")
             await self.downloader.download_file(content_url, temp_path)
             
             if not temp_path.exists():
                 if verbose:
-                    console.print("[red]Ошибка скачивания книги[/red]")
+                    console.print(f"[red]{t('books.download_error')}[/red]")
                 return False
             
             cover_url = metadata.get("cover_url")
@@ -78,19 +79,19 @@ class BooksDownloader:
             if cover_url:
                 try:
                     if verbose:
-                        console.print("[dim]Скачивание обложки...[/dim]")
+                        console.print(f"[dim]{t('books.getting_cover')}[/dim]")
                     cover_data = await self.downloader.download_file_content(cover_url)
                 except Exception as e:
                     if verbose:
-                        console.print(f"[dim]Не удалось скачать обложку: {e}[/dim]")
+                        console.print(f"[dim]{t('books.cover_error')}: {e}[/dim]")
             
             if cover_data:
                 if verbose:
-                    console.print("[dim]Замена обложки...[/dim]")
+                    console.print(f"[dim]{t('books.replacing_cover')}[/dim]")
                 self.replace_cover(temp_path, cover_data)
             
             if verbose:
-                console.print("[dim]Обновление метаданных...[/dim]")
+                console.print(f"[dim]{t('books.updating_metadata')}[/dim]")
             self.update_metadata(temp_path, metadata, info)
             
             epub_path = Path(str(path) + ".epub")
@@ -99,7 +100,7 @@ class BooksDownloader:
             temp_path.rename(epub_path)
             
             if verbose:
-                console.print("[green]Книга загружена!   ✓[/green]")
+                console.print(f"[green]{t('books.downloaded')}   ✓[/green]")
             return True
         finally:
             if temp_path.exists():
@@ -190,9 +191,9 @@ class BooksDownloader:
 
             for series in metadata.get("series_list", []):
                 if series.get("title"):
-                    series_info = f"Серия: {series['title']}"
+                    series_info = f"{t('books.series')}: {series['title']}"
                     if series.get("position_label"):
-                        series_info += f", Номер: {series['position_label']}"
+                        series_info += f", {t('books.number')}: {series['position_label']}"
                     new_book.add_metadata("DC", "relation", series_info)
 
             if metadata.get("source"):
@@ -222,17 +223,17 @@ class BooksDownloader:
             epub.write_epub(str(epub_path), new_book)
 
         except Exception as e:
-            console.print(f"\n[red]Ошибка обновления метаданных:[/red] {e}")
+            console.print(f"\n[red]{t('main.metadata_update_error')}:[/red] {e}")
 
     def replace_cover(self, epub_path: Path, cover_data: bytes):
         import shutil
         try:
             if not epub_path.exists():
-                console.print("\n[red]EPUB файл не найден[/red]")
+                console.print(f"\n[red]{t('main.epub_not_found')}[/red]")
                 return
 
             if not cover_data or len(cover_data) < 100:
-                console.print("\n[yellow]Обложка слишком маленькая, пропуск[/yellow]")
+                console.print(f"\n[yellow]{t('main.cover_too_small')}[/yellow]")
                 return
 
             tmp_fd, tmp_path = tempfile.mkstemp(suffix=".epub")
@@ -270,7 +271,7 @@ class BooksDownloader:
             self._add_cover_manually(epub_path, cover_data)
             
         except Exception as e:
-            console.print(f"\n[red]Ошибка замены обложки:[/red] {e}")
+            console.print(f"\n[red]{t('main.cover_replace_error')}:[/red] {e}")
             if 'tmp_path' in locals() and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
 

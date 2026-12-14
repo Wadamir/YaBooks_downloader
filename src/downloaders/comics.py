@@ -3,6 +3,7 @@ import httpx
 from rich.console import Console
 
 from src.config import URLS
+from src.i18n import t
 from .base import YandexBooksDownloader
 
 console = Console()
@@ -22,24 +23,24 @@ class ComicsDownloader:
             if e.response.status_code == 404:
                 raise
             if verbose:
-                console.print(f"[red]Пропуск (недоступна):[/red] {resource.get('title', 'Неизвестно')}")
+                console.print(f"[red]{t('skipped')}:[/red] {resource.get('title', t('unknown'))}")
             else:
-                console.print(f"[red]   ✗   (недоступна)[/red]")
+                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
             return False
         except Exception:
             if verbose:
-                console.print(f"[red]Пропуск (недоступна):[/red] {resource.get('title', 'Неизвестно')}")
+                console.print(f"[red]{t('skipped')}:[/red] {resource.get('title', t('unknown'))}")
             else:
-                console.print(f"[red]   ✗   (недоступна)[/red]")
+                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
             return False
         
         uris = meta_data.get("uris", {})
         download_url = uris.get("zip")
         if not download_url:
             if verbose:
-                console.print(f"[red]Пропуск (недоступна):[/red] {resource.get('title', 'Неизвестно')}")
+                console.print(f"[red]{t('skipped')}:[/red] {resource.get('title', t('unknown'))}")
             else:
-                console.print(f"[red]   ✗   (недоступна)[/red]")
+                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
             return False
         
         metadata = None
@@ -48,9 +49,9 @@ class ComicsDownloader:
         except Exception:
             pass
         
-        title = resource.get("title", "Неизвестное название")
+        title = resource.get("title", t("unknown_title"))
         authors = resource.get("authors", [])
-        default_author = authors[0] if authors else "Неизвестный автор"
+        default_author = authors[0] if authors else t("unknown_author")
         
         root_folder, series_name, series_position, is_series_root = self.downloader.resolve_book_hierarchy(
             resource, metadata, default_author
@@ -82,10 +83,10 @@ class ComicsDownloader:
             if cbz_path.exists():
                 file_size = cbz_path.stat().st_size
                 if verbose:
-                    console.print(f"[green]Комикс загружен   ✓   ({file_size / 1024 / 1024:.1f} МБ)[/green]")
+                    console.print(f"[green]{t('comics.downloaded')}   ✓   ({file_size / 1024 / 1024:.1f} MB)[/green]")
                 return True
             else:
-                console.print("\n[red]Не удалось скачать комикс[/red]")
+                console.print(f"\n[red]{t('comics.download_error')}[/red]")
                 return False
         finally:
             if temp_path.exists():

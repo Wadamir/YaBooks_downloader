@@ -5,6 +5,7 @@ from typing import Optional
 from rich.console import Console
 
 from src.config import HEADERS, BASE_URL
+from src.i18n import t
 
 console = Console()
 
@@ -25,15 +26,15 @@ def get_auth_token() -> str:
     if HEADERS.get('auth-token'):
         return HEADERS['auth-token']
     
-    console.print("[yellow]Токен не найден. Необходима авторизация...[/yellow]")
+    console.print(f"[yellow]{t('auth.token_missing')}[/yellow]")
     auth_token = run_auth_webview()
     
     if auth_token:
         token_file.write_text(auth_token, encoding="utf-8")
-        console.print("[green]Токен сохранен в token.txt[/green]")
+        console.print(f"[green]{t('auth.token_saved')}[/green]")
     else:
-        console.print("[red]Не удалось получить токен автоматически[/red]")
-        console.print("[yellow]Введите auth-token вручную:[/yellow]")
+        console.print(f"[red]{t('auth.token_failed')}[/red]")
+        console.print(f"[yellow]{t('auth.enter_token')}[/yellow]")
         auth_token = input("> ").strip()
         if auth_token:
             token_file.write_text(auth_token, encoding="utf-8")
@@ -57,7 +58,7 @@ def run_auth_webview() -> Optional[str]:
                     pass
 
         window = webview.create_window(
-            'Вход в аккаунт для получения токена',
+            t('auth.webview_title'),
             'https://oauth.yandex.ru/authorize?response_type=token&client_id=4483e97bab6e486a9822973109a14d05'
         )
         window.events.loaded += on_loaded
@@ -65,8 +66,8 @@ def run_auth_webview() -> Optional[str]:
         webview.start()
         return window.auth_token
     except ImportError:
-        console.print("[yellow]pywebview не установлен. Установите: pip install pywebview[/yellow]")
+        console.print(f"[yellow]{t('auth.pywebview_missing')}[/yellow]")
         return None
     except Exception as e:
-        console.print(f"[red]Ошибка окна авторизации: {e}[/red]")
+        console.print(f"[red]{t('auth.window_error')}: {e}[/red]")
         return None

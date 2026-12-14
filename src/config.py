@@ -39,19 +39,43 @@ def _env_int(name: str, default: int, minimum: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float, minimum: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)).strip())
+        return value if value >= minimum else default
+    except (AttributeError, ValueError):
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 _load_env_file()
 
 BASE_URL = "https://api.bookmate.yandex.net/api/v5"
 
-MYBOOKS_DIR = Path("MyBooks")
+MYBOOKS_DIR = Path(os.getenv("YABOOK_DOWNLOAD_DIR", "MyBooks").strip() or "MyBooks")
 
 MAX_CONCURRENT_DOWNLOADS = _env_int("YABOOK_MAX_CONCURRENT_DOWNLOADS", 3, 1)
-MAX_AUDIO_DOWNLOADS = _env_int("YABOOK_MAX_AUDIO_DOWNLOADS", 6, 1)
 
 DOWNLOAD_RETRY_ATTEMPTS = _env_int("YABOOK_DOWNLOAD_RETRY_ATTEMPTS", 3, 1)
 DOWNLOAD_RETRY_DELAY = _env_int("YABOOK_DOWNLOAD_RETRY_DELAY", 2, 0)
 
 TITLE_MAX_LENGTH = _env_int("YABOOK_TITLE_MAX_LENGTH", 60, 3)
+
+HTTP_TIMEOUT = _env_float("YABOOK_HTTP_TIMEOUT", 120.0, 1.0)
+LOG_LEVEL = os.getenv("YABOOK_LOG_LEVEL", "INFO").strip().upper()
+LOG_JSON = _env_bool("YABOOK_LOG_JSON", True)
+FFMPEG_TIMEOUT = _env_float("YABOOK_FFMPEG_TIMEOUT", 1800.0, 1.0)
+PAGE_SIZE = _env_int("YABOOK_PAGE_SIZE", 50, 1)
+DOWNLOAD_CHUNK_SIZE = _env_int("YABOOK_DOWNLOAD_CHUNK_SIZE", 1024 * 512, 1)
+AUDIO_CHUNK_SIZE = _env_int("YABOOK_AUDIO_CHUNK_SIZE", 10 * 1024 * 1024, 1)
+MAX_HTTP_CONNECTIONS = _env_int("YABOOK_MAX_HTTP_CONNECTIONS", 10, 1)
+MAX_KEEPALIVE_CONNECTIONS = _env_int("YABOOK_MAX_KEEPALIVE_CONNECTIONS", 5, 1)
 
 UA = {
     1: "Samsung/Galaxy_A51 Android/12 Bookmate/6.66.0",

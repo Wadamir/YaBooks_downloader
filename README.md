@@ -10,6 +10,25 @@ Use `--json-events` or set `YABOOK_JSON_EVENTS=1` for a machine-readable,
 line-oriented protocol. JSON lines are written to stdout, while human-readable
 Rich output is written to stderr.
 
+## Logging
+
+The standard application logger uses JSON format by default. It can be
+initialized without arguments:
+
+```python
+from src.utils.logger import setup_logger
+
+setup_logger()
+```
+
+To use the readable text format instead:
+
+```python
+setup_logger(log_json=False)
+```
+
+Log messages and user-facing localization use English by default.
+
 Example events:
 
 ```json
@@ -26,6 +45,9 @@ Set `YABOOK_AUTH_TOKEN` in a `.env` file in the repository root:
 
 ```env
 YABOOK_AUTH_TOKEN=your-yandex-books-token
+YABOOK_LANG=en
+YABOOK_JSON_EVENTS=0
+YABOOK_DOWNLOAD_DIR=MyBooks
 ```
 
 You can start from the example file:
@@ -42,10 +64,19 @@ application defaults:
 
 ```env
 YABOOK_MAX_CONCURRENT_DOWNLOADS=3
-YABOOK_MAX_AUDIO_DOWNLOADS=6
 YABOOK_DOWNLOAD_RETRY_ATTEMPTS=3
 YABOOK_DOWNLOAD_RETRY_DELAY=2
 YABOOK_TITLE_MAX_LENGTH=60
+YABOOK_DOWNLOAD_DIR=MyBooks
+YABOOK_HTTP_TIMEOUT=120
+YABOOK_LOG_LEVEL=INFO
+YABOOK_LOG_JSON=1
+YABOOK_FFMPEG_TIMEOUT=1800
+YABOOK_PAGE_SIZE=50
+YABOOK_DOWNLOAD_CHUNK_SIZE=524288
+YABOOK_AUDIO_CHUNK_SIZE=10485760
+YABOOK_MAX_HTTP_CONNECTIONS=10
+YABOOK_MAX_KEEPALIVE_CONNECTIONS=5
 ```
 
 ## Docker
@@ -108,9 +139,20 @@ python main.py [OPTIONS] [UUID_OR_URL]
 
 Optional parameters:
 
+- `--lang ru|en`: Interface language. `en` is used by default.
+- `--lang=ru` and `--lang=en`: Alternative syntax for selecting the interface language.
 - `--max_bitrate`: Download audiobooks at maximum quality.
 - `--min_bitrate`: Download audiobooks at minimum quality.
+- `--metadata-only`: Return only resource metadata as a JSON event and do not download files.
 - `--json-events`: Emit machine-readable JSON progress events.
+
+The language can also be set through the environment:
+
+```env
+YABOOK_LANG=en
+```
+
+The command-line `--lang` parameter takes precedence over `YABOOK_LANG`.
 
 Supported links:
 

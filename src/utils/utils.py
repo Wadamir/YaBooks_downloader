@@ -1,6 +1,7 @@
 """Shared utilities."""
 import re
 from pathlib import Path
+from src.i18n import t
 
 class SystemExitException(Exception):
     """Exception used to exit the application."""
@@ -10,7 +11,7 @@ class SystemExitException(Exception):
 def sanitize_filename(name: str) -> str:
     """Sanitize a filename and replace unsupported characters safely."""
     if not name:
-        return "Unknown"
+        return t("unknown")
     replacements = {
         '\\': '-',
         '/': '-',

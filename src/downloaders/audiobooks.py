@@ -12,11 +12,13 @@ import httpx
 from rich.console import Console
 
 from src.config import URLS
+from src.config import FFMPEG_TIMEOUT
 from .base import YandexBooksDownloader
-from ..utils.progress import emit
+from ..utils.progress import emit, json_events_enabled
 from ..utils.utils import SystemExitException
+from ..i18n import t
 
-console = Console(file=sys.stderr if os.getenv("YABOOK_JSON_EVENTS") else sys.stdout)
+console = Console(file=sys.stderr if json_events_enabled() else sys.stdout)
 
 
 class AudiobooksDownloader:
@@ -25,11 +27,11 @@ class AudiobooksDownloader:
 
     def ask_bitrate(self) -> str:
         try:
-            console.print("\n[bold]Выберите качество аудио:[/bold]")
-            console.print("1. Максимальное (по умолчанию)")
-            console.print("2. Минимальное (быстрее, меньше размер)")
-            console.print("0. Выход")
-            choice = console.input("[bold]Выберите качество [1/2/0/] (1): [/bold]").strip()
+            console.print(f"\n[bold]{t('audio.select_quality')}[/bold]")
+            console.print(f"1. {t('audio.maximum')}")
+            console.print(f"2. {t('audio.minimum')}")
+            console.print(f"0. {t('exit')}")
+            choice = console.input(f"[bold]{t('audio.select')} [1/2/0/] (1): [/bold]").strip()
             if choice == "0":
                 raise SystemExitException()
             elif choice == "2":
@@ -45,11 +47,11 @@ class AudiobooksDownloader:
         if not metadata:
             info, metadata = await self.downloader.get_resource_info(uuid, "audiobook")
             if info and not self.downloader.check_availability(info, "audiobook"):
-                title = metadata.get('title', 'Неизвестно')
+                title = metadata.get('title', t('unknown'))
                 if verbose:
-                    console.print(f"[red]Пропуск (недоступна):[/red] {title}")
+                    console.print(f"[red]{t('skipped')}:[/red] {title}")
                 else:
-                    console.print(f"[red]   ✗   (недоступна)[/red]")
+                    console.print(f"[red]   ✗   {t('unavailable')}[/red]")
                 return False
         
         if metadata.get("series_list"):
@@ -74,23 +76,23 @@ class AudiobooksDownloader:
             if e.response.status_code == 404:
                 raise
             if verbose:
-                console.print(f"\n[red]Ошибка получения плейлиста:[/red] {e}")
+                console.print(f"\n[red]{t('audio.playlist_error')}:[/red] {e}")
             else:
-                console.print(f"[red]   ✗   (недоступна)[/red]")
+                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
             return False
         except Exception as e:
             if verbose:
-                console.print(f"\n[red]Ошибка получения плейлиста:[/red] {e}")
+                console.print(f"\n[red]{t('audio.playlist_error')}:[/red] {e}")
             else:
-                console.print(f"[red]   ✗   (недоступна)[/red]")
+                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
             return False
         
         tracks = playlist_data.get("tracks", [])
         if not tracks:
             if verbose:
-                console.print("\n[red]Треки не найдены[/red]")
+                console.print(f"\n[red]{t('audio.tracks_not_found')}[/red]")
             else:
-                console.print(f"[red]   ✗   (недоступна)[/red]")
+                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
             return False
         
         tracks.sort(key=lambda x: x.get("number", 0))
@@ -109,7 +111,7 @@ class AudiobooksDownloader:
             if url:
                 url = url.replace(".m3u8", ".m4a")
                 chapter_number = track.get("number", len(chapters_info) + 1)
-                chapter_title = track.get("title", f"Глава {chapter_number:02d}")
+                chapter_title = track.get("title", f"{t('chapter')} {chapter_number:02d}")
                 
                 duration_info = track.get("duration", {})
                 chapters_info.append({
@@ -122,14 +124,14 @@ class AudiobooksDownloader:
         
         if not chapters_info:
             if verbose:
-                console.print("\n[red]Не найдены ссылки для скачивания аудио[/red]")
+                console.print(f"\n[red]{t('audio.links_not_found')}[/red]")
             else:
-                console.print(f"[red]   ✗   (недоступна)[/red]")
+                console.print(f"[red]   ✗   {t('unavailable')}[/red]")
             return False
         
-        title = resource.get("title", "Неизвестное название")
+        title = resource.get("title", t("unknown_title"))
         authors = resource.get("authors", [])
-        default_author = authors[0] if authors else "Неизвестный автор"
+        default_author = authors[0] if authors else t("unknown_author")
         
         root_folder, series_name, series_position, is_series_root = self.downloader.resolve_book_hierarchy(
             resource, metadata, default_author
@@ -182,12 +184,12 @@ class AudiobooksDownloader:
         
         if not verbose:
             console.print()
-        console.print(f"   [cyan]Скачивание глав ({len(chapters_info)} шт.)...[/cyan]")
+        console.print(f"   [cyan]{t('audio.downloading_chapters')} ({len(chapters_info)} {t('main.items')})...[/cyan]")
         emit("progress", stage="downloading_chapters", done=0, total=len(chapters_info))
         audio_files, successful_chapters = await self._download_chapters(chapters_info, temp_dir)
         
         if not audio_files:
-            console.print("\n   [red]Не удалось скачать ни одной главы[/red]")
+            console.print(f"\n   [red]{t('audio.no_chapters')}[/red]")
             emit("failed", error="No chapters could be downloaded")
             shutil.rmtree(temp_dir, ignore_errors=True)
             return False
@@ -205,7 +207,7 @@ class AudiobooksDownloader:
             shutil.rmtree(temp_dir, ignore_errors=True)
             return False
         
-        console.print("   [cyan]Объединение глав в M4B...[/cyan]")
+        console.print(f"   [cyan]{t('audio.merging')}[/cyan]")
         emit("progress", stage="merging_audiobook")
         emit("merge_started", chapters=len(audio_files))
         success = await self.merge_chapters(audio_files, successful_chapters, m4b_path, cover_data, metadata)
@@ -214,11 +216,11 @@ class AudiobooksDownloader:
         
         if success and m4b_path.exists():
             file_size = m4b_path.stat().st_size
-            console.print(f"[green]Аудиокнига загружена   ✓   ({file_size / 1024 / 1024:.1f} МБ)[/green]")
+            console.print(f"[green]{t('audio.downloaded')}   ✓   ({file_size / 1024 / 1024:.1f} MB)[/green]")
             emit("completed", file_path=str(m4b_path.resolve()), size_bytes=file_size)
             return True
         else:
-            console.print("\n   [red]Не удалось создать M4B файл[/red]")
+            console.print(f"\n   [red]{t('audio.create_m4b_error')}[/red]")
             emit("failed", error="Could not create M4B file")
             return False
 
@@ -233,7 +235,7 @@ class AudiobooksDownloader:
             nonlocal downloaded_bytes
             async with self.downloader.download_semaphore:
                 chapter_num = chapter["number"]
-                chapter_file = temp_dir / f"Глава_{chapter_num:02d}.m4a"
+                chapter_file = temp_dir / f"{t('chapter_prefix')}_{chapter_num:02d}.m4a"
                 result = None
                 last_error = None
                 emit(
@@ -279,7 +281,7 @@ class AudiobooksDownloader:
                         last_error = e
                         if attempt == 1:
                             console.print(
-                                f"\n   [yellow]Повтор скачивания {chapter['title']}...[/yellow]"
+                                f"\n   [yellow]{t('audio.retry_download')} {chapter['title']}...[/yellow]"
                             )
                             emit(
                                 "chapter_retry",
@@ -290,7 +292,7 @@ class AudiobooksDownloader:
                             )
                 if result is None:
                     console.print(
-                        f"\n   [yellow]Ошибка скачивания {chapter['title']}:[/yellow] "
+                        f"\n   [yellow]{t('audio.download_error')} {chapter['title']}:[/yellow] "
                         f"{last_error or 'empty chapter file'}"
                     )
                     emit(
@@ -300,7 +302,7 @@ class AudiobooksDownloader:
                     )
                 else:
                     done_count += 1
-                    console.print(f"   [dim]Скачано глав: {done_count}/{total}[/dim]", end='\r')
+                    console.print(f"   [dim]{t('chapters_downloaded')}: {done_count}/{total}[/dim]", end='\r')
                     emit("progress", stage="downloading_chapters", done=done_count, total=total)
                     emit(
                         "chapter_completed",
@@ -319,7 +321,7 @@ class AudiobooksDownloader:
 
     @staticmethod
     def _chapter_number_from_filename(path: Path) -> int:
-        match = re.search(r'Глава_(\d+)\.m4a', path.name)
+        match = re.search(rf"{re.escape(t('chapter_prefix'))}_(\d+)\.m4a", path.name)
         return int(match.group(1)) if match else 0
 
     @staticmethod
@@ -435,7 +437,7 @@ class AudiobooksDownloader:
                     if duration <= 0:
                         duration = float(chapter.get("duration", 0) or 0)
 
-                    chapter_title = chapter.get("title") or f"Глава {chapter.get('number', '')}"
+                    chapter_title = chapter.get("title") or f"{t('chapter')} {chapter.get('number', '')}"
                     start_ms = int(round(cumulative_offset * 1000))
                     end_ms = int(round((cumulative_offset + duration) * 1000))
 
@@ -464,11 +466,11 @@ class AudiobooksDownloader:
             process = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             try:
-                await asyncio.wait_for(process.communicate(), timeout=1800)
+                await asyncio.wait_for(process.communicate(), timeout=FFMPEG_TIMEOUT)
             except asyncio.TimeoutError:
                 process.kill()
                 await process.communicate()
-                console.print("\n   [red]FFmpeg превысил таймаут объединения[/red]")
+                console.print(f"\n   [red]{t('ffmpeg.timeout')}[/red]")
                 return False
             
             if process.returncode == 0 and temp_output.exists() and temp_output.stat().st_size > 0:
@@ -485,7 +487,7 @@ class AudiobooksDownloader:
                 return False
                     
         except Exception as e:
-            console.print(f"\n   [red]Ошибка при объединении:[/red] {e}")
+            console.print(f"\n   [red]{t('ffmpeg.merge_error')}:[/red] {e}")
             return False
         finally:
             for temp_file in [filelist_path, chapters_metadata_path, cover_path, temp_output]:

@@ -8,6 +8,25 @@ Use `--json-events` or set `YABOOK_JSON_EVENTS=1` for a machine-readable
 line-oriented protocol. JSON lines are written to stdout; human-readable
 Rich output is written to stderr.
 
+## Логирование
+
+Стандартный logger приложения по умолчанию использует формат JSON. Для
+инициализации достаточно вызвать его без аргументов:
+
+```python
+from src.utils.logger import setup_logger
+
+setup_logger()
+```
+
+Для текстового формата логов используйте явный параметр:
+
+```python
+setup_logger(log_json=False)
+```
+
+Сообщения логов и интерфейс по умолчанию используют английский язык.
+
 Example events:
 
 ```json
@@ -45,10 +64,21 @@ mounted at `YaBooks_downloader/MyBooks`. The authorization token is read from
 
 ```env
 YABOOK_MAX_CONCURRENT_DOWNLOADS=3
-YABOOK_MAX_AUDIO_DOWNLOADS=6
 YABOOK_DOWNLOAD_RETRY_ATTEMPTS=3
 YABOOK_DOWNLOAD_RETRY_DELAY=2
 YABOOK_TITLE_MAX_LENGTH=60
+YABOOK_LANG=en
+YABOOK_JSON_EVENTS=0
+YABOOK_DOWNLOAD_DIR=MyBooks
+YABOOK_HTTP_TIMEOUT=120
+YABOOK_LOG_LEVEL=INFO
+YABOOK_LOG_JSON=1
+YABOOK_FFMPEG_TIMEOUT=1800
+YABOOK_PAGE_SIZE=50
+YABOOK_DOWNLOAD_CHUNK_SIZE=524288
+YABOOK_AUDIO_CHUNK_SIZE=10485760
+YABOOK_MAX_HTTP_CONNECTIONS=10
+YABOOK_MAX_KEEPALIVE_CONNECTIONS=5
 ```
 ## Инструкция по установке среды запуска скрипта (для Windows):
 1. Предлагаю к использованию UV — сверхбыстрый менеджер Python от компании Astral.
@@ -78,8 +108,21 @@ cd YaBooks_downloader*
 2. Запустите скрипт:
 *python main.py [ПАРАМЕТРЫ] [ССЫЛКА]*
 __Параметры (необязательные):__
+  *--lang ru|en*&ensp;&ensp;&ensp;Язык интерфейса (`en` используется по умолчанию)
+  *--lang=ru*&ensp;&ensp;&ensp;&ensp;Альтернативный способ выбрать русский язык
+  *--lang=en*&ensp;&ensp;&ensp;&ensp;Альтернативный способ выбрать английский язык
   *--max_bitrate*&ensp;&ensp;&ensp;Загрузка аудиокниг в максимальном качестве
   *--min_bitrate*&ensp;&ensp;&ensp;Загрузка аудиокниг в минимальном качестве
+  *--metadata-only*&ensp;&ensp;&ensp;Только получение метаданных без скачивания файлов
+  *--json-events*&ensp;&ensp;&ensp;Вывод прогресса в формате JSON
+
+Язык интерфейса также можно задать переменной окружения:
+
+```env
+YABOOK_LANG=ru
+```
+
+Параметр командной строки `--lang` имеет приоритет над переменной `YABOOK_LANG`.
 __Ссылка может быть на:__
   книгу&ensp;&ensp;&ensp;&ensp;&ensp;&ensp;&ensp; - https://books.yandex.ru/books/UUID
   аудиокнигу&ensp;&ensp;&ensp; - https://books.yandex.ru/audiobooks/UUID
@@ -96,6 +139,6 @@ __Примеры:__
 ![Авторизация](https://github.com/kettle017/RU_Bookmate_downloader/assets/37309120/bb3453eb-5d44-4410-b2e1-05193c88333e)
 
 ## Скачанные книги
-Скачанные в процессе работы книги загружаются в подпапку MyBooks папки запуска скрипта (имя подпапки можно изменить в файле /scr/config.py в переменной MYBOOKS_DIR).
+Скачанные в процессе работы книги загружаются в папку `MyBooks`, указанную по умолчанию в переменной `YABOOK_DOWNLOAD_DIR`. Путь можно изменить в `.env`, например: `YABOOK_DOWNLOAD_DIR=MyBooks`.
 При этом загружаемые книги загружаются в подпапки по имени автора (Фамилия Имя), внутри которых создаются подпапки по сериям, книги без серий загружаются в корневую папку автора.
 Аудиокниги загружаются в единый файл с именем аудиокниги и расширением M4B, в котором в метаданных указаны название аудиокниги, автор, чтец, год, а также разметка на главы.

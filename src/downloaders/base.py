@@ -9,8 +9,21 @@ import httpx
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 from rich.console import Console
 
-from src.config import BASE_URL, HEADERS, URLS, MYBOOKS_DIR, MAX_CONCURRENT_DOWNLOADS
+from src.config import (
+    BASE_URL,
+    HEADERS,
+    URLS,
+    MYBOOKS_DIR,
+    MAX_CONCURRENT_DOWNLOADS,
+    HTTP_TIMEOUT,
+    PAGE_SIZE,
+    DOWNLOAD_CHUNK_SIZE,
+    AUDIO_CHUNK_SIZE,
+    MAX_HTTP_CONNECTIONS,
+    MAX_KEEPALIVE_CONNECTIONS,
+)
 from src.utils.utils import sanitize_filename, format_series_position
+from src.i18n import t
 
 console = Console()
 
@@ -32,11 +45,14 @@ class YandexBooksDownloader:
         HEADERS["auth-token"] = token
         self.client = httpx.AsyncClient(
             headers=HEADERS,
-            timeout=httpx.Timeout(120.0),
+            timeout=httpx.Timeout(HTTP_TIMEOUT),
             follow_redirects=True,
             http2=True,
             verify=False,
-            limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+            limits=httpx.Limits(
+                max_connections=MAX_HTTP_CONNECTIONS,
+                max_keepalive_connections=MAX_KEEPALIVE_CONNECTIONS,
+            ),
         )
 
     async def close(self):
@@ -52,7 +68,7 @@ class YandexBooksDownloader:
     async def api_get(self, url: str) -> dict:
         response = await self.client.get(url)
         if response.status_code == 401:
-            console.print("\n[yellow]Токен истёк, требуется повторная авторизация[/yellow]")
+            console.print(f"\n[yellow]{t('auth.expired')}[/yellow]")
             from src.auth import get_auth_token
             new_token = await asyncio.to_thread(get_auth_token)
             if new_token:
@@ -60,7 +76,7 @@ class YandexBooksDownloader:
                 self.client.headers["auth-token"] = new_token
                 response = await self.client.get(url)
         if response.status_code == 429:
-            raise Exception("Слишком много запросов")
+            raise Exception(t("too_many_requests"))
         response.raise_for_status()
         return response.json()
 
@@ -87,7 +103,7 @@ class YandexBooksDownloader:
             added += 1
         return added
 
-    async def get_paginated_items(self, base_url: str, item_key: str, page_size: int = 50) -> List[dict]:
+    async def get_paginated_items(self, base_url: str, item_key: str, page_size: int = PAGE_SIZE) -> List[dict]:
         all_items: List[dict] = []
         seen_uuids = set()
         sep = "&" if "?" in base_url else "?"
@@ -160,7 +176,7 @@ class YandexBooksDownloader:
             async with self.client.stream("GET", url) as response:
                 response.raise_for_status()
                 async with aiofiles.open(temp_path, "wb") as f:
-                    async for chunk in response.aiter_bytes(1024 * 512):
+                    async for chunk in response.aiter_bytes(DOWNLOAD_CHUNK_SIZE):
                         await f.write(chunk)
             temp_path.replace(filepath)
         except Exception as e:
@@ -168,7 +184,7 @@ class YandexBooksDownloader:
                 temp_path.unlink()
             raise e
 
-    async def download_file_sequential(self, url: str, filepath: Path, chunk_size: int = 10 * 1024 * 1024):
+    async def download_file_sequential(self, url: str, filepath: Path, chunk_size: int = AUDIO_CHUNK_SIZE):
         filepath.parent.mkdir(parents=True, exist_ok=True)
         if filepath.exists() and filepath.stat().st_size > 0:
             return
@@ -270,7 +286,7 @@ class YandexBooksDownloader:
 
         edition = 1
         while True:
-            filename = base_filename if edition == 1 else f"{base_filename} (издание {edition})"
+            filename = base_filename if edition == 1 else f"{base_filename} ({t('edition')} {edition})"
             candidate_base = base / filename
             final_file = Path(f"{candidate_base}{ext}")
 
@@ -351,7 +367,7 @@ class YandexBooksDownloader:
         }
         url = urls.get(content_type)
         if not url:
-            raise ValueError(f"Неизвестный тип содержимого: {content_type}")
+            raise ValueError(f"{t('unknown_type')}: {content_type}")
         
         info = await self.api_get(url)
         metadata = self.extract_metadata(info, content_type)
@@ -361,12 +377,12 @@ class YandexBooksDownloader:
         book_data = data.get(content_type, data)
 
         uuid = book_data.get("uuid", "")
-        title = book_data.get("title", "Неизвестно")
+        title = book_data.get("title", t("unknown"))
         authors = self.extract_authors(data) or self.extract_authors(book_data)
         narrators = self.extract_narrators(data) or self.extract_narrators(book_data)
         annotation = book_data.get("annotation", "")
 
-        EXCLUDED_TOPICS = {"Виртуальный рассказчик", "Аудио"}
+        EXCLUDED_TOPICS = {t("excluded_virtual_narrator"), t("excluded_audio")}
         topics = book_data.get("topics", [])
         genres = []
         if isinstance(topics, list):
@@ -461,7 +477,7 @@ class YandexBooksDownloader:
             except Exception:
                 continue
 
-        return f"Серия {series_uuid}"
+        return f"{t('series')} {series_uuid}"
 
     async def get_series_books(self, series_uuid: str) -> List[dict]:
         url = URLS["series_parts"].format(uuid=series_uuid)
@@ -478,7 +494,7 @@ class YandexBooksDownloader:
             
             books.append({
                 "uuid": resource.get("uuid", ""),
-                "title": resource.get("title", "Неизвестно"),
+                "title": resource.get("title", t("unknown")),
                 "authors": self.extract_authors(resource),
                 "resource_type": part.get("resource_type", "book"),
                 "series_position": series_position,
