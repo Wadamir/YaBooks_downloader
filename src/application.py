@@ -38,7 +38,12 @@ from src.utils.logger import setup_logger
 from src.i18n import t, set_language
 from src.context import DownloadContext, DownloadProgress
 from src.core import DownloadEngine
-from src.errors import FFmpegNotAvailableError, ResourceNotFoundError, ResourceUnavailableError
+from src.errors import (
+    DownloadError,
+    FFmpegNotAvailableError,
+    ResourceNotFoundError,
+    ResourceUnavailableError,
+)
 from src.stages import DownloadStage
 
 console = Console(
@@ -313,8 +318,8 @@ class YaBooksApp:
 
         info, metadata = await self.downloader.get_resource_info(uuid, content_type)
         if not self.downloader.check_availability(info, content_type):
-            console.print(f"[red]{t('skipped')}:[/red] {metadata.get('title', t('unknown'))}")
-            return
+            title = metadata.get("title", t("unknown"))
+            raise ResourceUnavailableError(title)
 
         resource = {
             "uuid": uuid,
@@ -399,7 +404,7 @@ class YaBooksApp:
         books = await self.downloader.get_series_books(series_uuid)
         if not books:
             console.print(f"[red]{t('main.series_not_found')}[/red]")
-            return
+            raise ResourceNotFoundError(f"Series not found: {series_uuid}")
 
         unique_authors = {
             self.downloader.format_author_name(b["authors"][0]).strip().lower()
@@ -421,7 +426,7 @@ class YaBooksApp:
             books_by_type.setdefault(rtype, []).append(book)
         if not books_by_type:
             console.print(f"[red]{t('main.types_not_found')}[/red]")
-            return
+            raise ResourceUnavailableError(f"No downloadable resources in series: {series_uuid}")
 
         console.print(f"\n[bold]{t('main.series_composition')}[/bold]")
         for rtype, items in books_by_type.items():
@@ -503,7 +508,7 @@ class YaBooksApp:
         total = sum(v["count"] for v in books_count.values())
         if total == 0:
             console.print(f"[red]{t('main.author_not_found')}[/red]")
-            return
+            raise ResourceNotFoundError(f"Author not found: {author_uuid}")
 
         console.print(f"\n[bold]{t('main.author_found')} {total}[/bold]")
         choices = []
@@ -551,7 +556,7 @@ class YaBooksApp:
             return await self.comics.download(resource, context=context)
         else:
             console.print(f"[yellow]{t('unknown_type')}: {content_type}[/yellow]")
-            return False
+            raise ResourceUnavailableError(content_type)
 
     async def download_resource(self, resource: dict, content_type: str) -> bool:
         context = DownloadContext(
@@ -610,16 +615,16 @@ class YaBooksApp:
         content_type, uuid = self.parse_input_url(value)
         if not uuid:
             console.print(f"[red]{t('main.resource_not_recognized')}[/red]")
-            return
+            raise ResourceNotFoundError(value)
         if not content_type:
             content_type = await self.determine_resource_type(uuid)
             if not content_type:
                 console.print(f"[red]{t('main.resource_type_not_found')}[/red]")
-                return
+                raise ResourceNotFoundError(value)
 
         if metadata_format not in ("json", "text"):
             console.print("[red]Invalid metadata format. Use json or text.[/red]")
-            return
+            raise DownloadError("Invalid metadata format")
 
         if metadata_only:
             info, metadata = await self.downloader.get_resource_info(uuid, content_type)
@@ -644,6 +649,7 @@ class YaBooksApp:
                 await self.process_single_resource(uuid, content_type)
             else:
                 console.print(f"[red]{t('main.unsupported_type')}: {content_type}[/red]")
+                raise ResourceUnavailableError(content_type)
         except SystemExitException:
             console.print(f"[yellow]{t('exit')}...[/yellow]")
 
