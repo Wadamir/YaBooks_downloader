@@ -149,7 +149,6 @@ __Параметры (необязательные):__
   *--max_bitrate*&ensp;&ensp;&ensp;Загрузка аудиокниг в максимальном качестве
   *--min_bitrate*&ensp;&ensp;&ensp;Загрузка аудиокниг в минимальном качестве
   *--metadata-only*&ensp;&ensp;&ensp;Только получение метаданных без скачивания файлов
-  *--metadat-only*&ensp;&ensp;&ensp;Совместимый псевдоним для `--metadata-only`
   *--metadata-format json|text*&ensp;&ensp;&ensp;Формат метаданных (`json` используется по умолчанию)
   *--json-events*&ensp;&ensp;&ensp;Вывод прогресса в формате JSON
 
@@ -158,7 +157,6 @@ __Параметры (необязательные):__
 ```bash
 python main.py --metadata-only https://books.yandex.ru/books/UUID
 docker compose run --rm yabooks --metadata-only https://books.yandex.ru/books/UUID
-docker compose run --rm yabooks --metadat-only --metadata-format text https://books.yandex.ru/audiobooks/UUID
 ```
 
 Язык интерфейса также можно задать переменной окружения:

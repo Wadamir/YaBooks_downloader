@@ -658,7 +658,7 @@ async def main():
     log_level = getattr(logging, LOG_LEVEL, logging.INFO)
     if not isinstance(log_level, int):
         log_level = logging.INFO
-    metadata_mode = "--metadata-only" in sys.argv or "--metadat-only" in sys.argv
+    metadata_mode = "--metadata-only" in sys.argv
     if metadata_mode:
         root_logger = logging.getLogger()
         root_logger.handlers.clear()

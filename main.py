@@ -34,7 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max_bitrate", action="store_true")
     parser.add_argument("--min_bitrate", action="store_true")
-    parser.add_argument("--metadata-only", "--metadat-only", dest="metadata_only", action="store_true")
+    parser.add_argument("--metadata-only", dest="metadata_only", action="store_true")
     parser.add_argument("--metadata-format", choices=("json", "text"), default="json")
     return parser
 

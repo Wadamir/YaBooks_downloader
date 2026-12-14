@@ -180,7 +180,6 @@ Optional parameters:
 - `--max_bitrate`: Download audiobooks at maximum quality.
 - `--min_bitrate`: Download audiobooks at minimum quality.
 - `--metadata-only`: Return only resource metadata and do not download files.
-- `--metadat-only`: Compatibility alias for `--metadata-only`.
 - `--metadata-format json|text`: Choose metadata output format. JSON is used by default.
 - `--json-events`: Emit machine-readable JSON progress events.
 
