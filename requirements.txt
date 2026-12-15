@@ -18,3 +18,7 @@ EbookLib==0.21
 # XML/HTML parsing
 lxml==6.2.1
 beautifulsoup4==4.15.0
+
+# API framework and server
+fastapi>=0.115.0
+uvicorn>=0.32.0

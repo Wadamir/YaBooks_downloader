@@ -4,6 +4,39 @@
 
 A downloader for books, audiobooks, comics, series, and authors from Yandex Books.
 
+## Quick start
+
+The recommended Docker setup is managed through `make`:
+
+```bash
+make setup
+make auth
+make up
+```
+
+`make setup` creates a local `.venv` and installs dependencies.
+`make auth` opens Yandex OAuth and saves the token to `.env`.
+`make up` builds the Docker image and starts the API service.
+
+Download a resource through the one-off CLI container:
+
+```bash
+make cli ARGS="https://books.yandex.ru/books/dvorets-iz-zolota-i-slez-Poa4BeRq"
+make cli ARGS="--min_bitrate https://books.yandex.ru/audiobooks/UUID"
+```
+
+After downloading, files appear in [MyBooks](MyBooks). For Docker downloads,
+this is mounted from `./MyBooks` on the host.
+
+Useful container commands:
+
+```bash
+make restart   # Apply updated .env values
+make status    # Show container status
+make logs      # Follow container logs
+make down      # Stop and remove the container
+```
+
 ## JSON progress events
 
 Use `--json-events` or set `YABOOK_JSON_EVENTS=1` for a machine-readable,
@@ -86,6 +119,17 @@ YABOOK_JSON_EVENTS=1
 YABOOK_DOWNLOAD_DIR=MyBooks
 ```
 
+Alternatively, start the interactive authorization flow:
+
+```bash
+make setup
+make auth
+```
+
+On macOS or Linux, `make setup` creates a local `.venv` and installs dependencies
+without modifying the system Python environment. `make auth` opens Yandex
+OAuth in a browser and saves the token to `YABOOK_AUTH_TOKEN` in `.env`.
+
 You can start from the example file:
 
 ```bash
@@ -140,6 +184,29 @@ docker compose run --rm yabooks --json-events --min_bitrate \
 
 FFmpeg and ffprobe are installed in the image. Downloads are stored in
 `YaBooks_downloader/MyBooks`.
+
+## API server
+
+Docker Compose starts FastAPI on `http://127.0.0.1:8000` by default. You can
+change the host port with `YABOOK_API_PORT` in `.env`.
+
+Create a download task:
+
+```bash
+curl -X POST http://127.0.0.1:8000/tasks \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://books.yandex.ru/books/UUID","lang":"en","min_bitrate":false,"max_bitrate":false}'
+```
+
+The response contains a `task_id`. Check its status or subscribe to events:
+
+```bash
+curl http://127.0.0.1:8000/tasks/TASK_ID
+curl -N http://127.0.0.1:8000/tasks/TASK_ID/events
+```
+
+Interactive API documentation is available at
+`http://127.0.0.1:8000/docs`.
 
 ## Windows setup
 

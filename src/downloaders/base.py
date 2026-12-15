@@ -57,6 +57,11 @@ class YandexBooksDownloader:
             raise NetworkError("HTTP client is not initialized")
         return self.client
 
+    def _download_headers(self, url: str) -> dict[str, str]:
+        if self.api._is_trusted_api_url(url) and self.api.token:
+            return {"auth-token": self.api.token}
+        return {}
+
     async def api_get(self, url: str) -> dict:
         return await self.api.get(url)
 
@@ -157,7 +162,7 @@ class YandexBooksDownloader:
         temp_path = filepath.with_suffix(filepath.suffix + ".part")
         try:
             client = self._require_client()
-            async with client.stream("GET", url) as response:
+            async with client.stream("GET", url, headers=self._download_headers(url)) as response:
                 response.raise_for_status()
                 async with aiofiles.open(temp_path, "wb") as f:
                     async for chunk in response.aiter_bytes(DOWNLOAD_CHUNK_SIZE):
@@ -193,7 +198,7 @@ class YandexBooksDownloader:
         downloaded_bytes = 0
         try:
             client = self._require_client()
-            async with client.stream("GET", url) as response:
+            async with client.stream("GET", url, headers=self._download_headers(url)) as response:
                 response.raise_for_status()
                 async with aiofiles.open(temp_path, "wb") as f:
                     async for chunk in response.aiter_bytes(chunk_size):
@@ -230,7 +235,7 @@ class YandexBooksDownloader:
     async def download_file_content(self, url: str) -> bytes:
         try:
             client = self._require_client()
-            response = await client.get(url)
+            response = await client.get(url, headers=self._download_headers(url))
             response.raise_for_status()
             return response.content
         except httpx.HTTPStatusError as exc:

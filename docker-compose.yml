@@ -2,6 +2,10 @@ services:
   yabooks:
     build:
       context: .
+    container_name: yabooks-worker
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${YABOOK_API_PORT:-8000}:8000"
     environment:
       YABOOK_AUTH_TOKEN: ${YABOOK_AUTH_TOKEN:-}
       YABOOK_LANG: ${YABOOK_LANG:-en}

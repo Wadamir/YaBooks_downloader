@@ -6,22 +6,6 @@ import asyncio
 import logging
 import os
 
-from src.application import YaBooksApp
-from src.errors import (
-    AuthenticationError,
-    ChapterDownloadFailed,
-    DownloadError,
-    FFmpegNotAvailableError,
-    NetworkError,
-    ResourceNotFoundError,
-    ResourceUnavailableError,
-    StageError,
-)
-from src.i18n import set_language
-from src.utils.logger import setup_logger
-from src.utils.progress import emit, json_events_enabled
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Yandex Books downloader")
     parser.add_argument("url", nargs="?", help="UUID or Yandex Books URL")
@@ -36,10 +20,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min_bitrate", action="store_true")
     parser.add_argument("--metadata-only", dest="metadata_only", action="store_true")
     parser.add_argument("--metadata-format", choices=("json", "text"), default="json")
+    parser.add_argument("--auth", action="store_true", help="Authenticate with Yandex Books")
     return parser
 
 
 def error_code(exc: BaseException) -> str:
+    from src.errors import (
+        AuthenticationError,
+        ChapterDownloadFailed,
+        DownloadError,
+        FFmpegNotAvailableError,
+        NetworkError,
+        ResourceNotFoundError,
+        ResourceUnavailableError,
+        StageError,
+    )
+
     while isinstance(exc, StageError):
         exc = exc.cause
     if isinstance(exc, FFmpegNotAvailableError):
@@ -63,10 +59,31 @@ async def run() -> int:
     parser = build_parser()
     args = parser.parse_args()
 
+    if args.auth:
+        try:
+            from src.utils.auth import fetch_token_interactive, save_token_to_env
+
+            token = fetch_token_interactive()
+            save_token_to_env(token)
+            os.environ["YABOOK_AUTH_TOKEN"] = token
+            return 0
+        except (KeyboardInterrupt, EOFError):
+            print("Authorization cancelled")
+            return 130
+        except ValueError as exc:
+            print(f"Authorization failed: {exc}")
+            return 1
+
+    from src.application import YaBooksApp
+    from src.i18n import set_language
+    from src.utils.logger import setup_logger
+    from src.utils.progress import emit, json_events_enabled
+
     if args.lang:
         set_language(args.lang)
     if args.json_events:
         os.environ["YABOOK_JSON_EVENTS"] = "1"
+
     include_logs = args.include_logs or os.getenv(
         "YABOOK_INCLUDE_LOGS", ""
     ).strip().lower() in {"1", "true", "yes"}

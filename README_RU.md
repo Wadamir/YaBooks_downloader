@@ -2,6 +2,38 @@
 
 **Language:** [English](README.md) | **Russian**
 
+## Быстрый старт
+
+Рекомендуемый Docker-запуск управляется через `make`:
+
+```bash
+make setup
+make auth
+make up
+```
+
+`make setup` создаст локальное окружение `.venv` и установит зависимости.
+`make auth` откроет Yandex OAuth и сохранит токен в `.env`.
+`make up` соберёт Docker-образ и запустит API-сервис.
+
+Скачать ресурс можно через одноразовый CLI-контейнер:
+
+```bash
+make cli ARGS="https://books.yandex.ru/books/dvorets-iz-zolota-i-slez-Poa4BeRq"
+make cli ARGS="--min_bitrate https://books.yandex.ru/audiobooks/UUID"
+```
+
+Скачанные файлы появятся в папке [MyBooks](MyBooks).
+
+Полезные команды Docker:
+
+```bash
+make restart   # Применить обновленные значения из .env
+make status    # Показать статус контейнера
+make logs      # Следить за логами контейнера
+make down      # Остановить и удалить контейнер
+```
+
 ## JSON progress events
 
 Используйте `--json-events` или `YABOOK_JSON_EVENTS=1` для
@@ -91,9 +123,44 @@ docker compose run --rm yabooks --json-events --min_bitrate \
   https://books.yandex.ru/audiobooks/UUID
 ```
 
+Для интерактивной авторизации запустите:
+
+```bash
+make setup
+make auth
+```
+
+На macOS и Linux команда `make setup` создаст локальное окружение `.venv`
+и установит зависимости без изменения системного Python. Команда `make auth`
+откроет Yandex OAuth в браузере и сохранит токен в `YABOOK_AUTH_TOKEN`
+в файле `.env`.
+
 FFmpeg and ffprobe are installed inside the image. The download folder is
 mounted at `YaBooks_downloader/MyBooks`. The authorization token is read from
 `YABOOK_AUTH_TOKEN` in `.env`.
+
+## API-сервис
+
+Docker Compose запускает FastAPI по адресу `http://127.0.0.1:8000`. Порт
+хоста можно изменить параметром `YABOOK_API_PORT` в `.env`.
+
+Создать задачу загрузки:
+
+```bash
+curl -X POST http://127.0.0.1:8000/tasks \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://books.yandex.ru/books/UUID","lang":"ru","min_bitrate":false,"max_bitrate":false}'
+```
+
+Ответ содержит `task_id`. Статус и события можно проверить так:
+
+```bash
+curl http://127.0.0.1:8000/tasks/TASK_ID
+curl -N http://127.0.0.1:8000/tasks/TASK_ID/events
+```
+
+Интерактивная документация API доступна по адресу
+`http://127.0.0.1:8000/docs`.
 
 Дополнительные параметры в `.env` имеют те же значения по умолчанию:
 

@@ -12,9 +12,61 @@ from src.downloaders.base import YandexBooksDownloader
 from src.errors import DownloadError
 from src.application import YaBooksApp
 from src.utils.utils import format_series_position, sanitize_filename
+from src.utils.auth import extract_token, save_token_to_env
 
 
 class SecurityFixTests(unittest.TestCase):
+    def test_extract_token_from_redirect_url_and_raw_token(self):
+        token = "y0_test-token"
+        self.assertEqual(
+            extract_token(f"https://example.test/callback#access_token={token}&token_type=Bearer"),
+            token,
+        )
+        self.assertEqual(extract_token(token), token)
+        with self.assertRaises(ValueError):
+            extract_token("https://example.test/callback")
+
+    def test_save_token_updates_env_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_path = Path(directory) / ".env"
+            env_path.write_text("YABOOK_LANG=en\nYABOOK_AUTH_TOKEN=old\n", encoding="utf-8")
+            save_token_to_env("y0_new-token", env_path)
+            content = env_path.read_text(encoding="utf-8")
+            self.assertIn("YABOOK_AUTH_TOKEN=y0_new-token", content)
+            self.assertIn("YABOOK_LANG=en", content)
+
+    def test_download_file_sends_token_only_to_api_host(self):
+        async def run():
+            seen_headers = {}
+
+            async def handler(request: httpx.Request) -> httpx.Response:
+                seen_headers[request.url.host] = dict(request.headers)
+                return httpx.Response(200, content=b"download")
+
+            transport = httpx.MockTransport(handler)
+            with tempfile.TemporaryDirectory() as directory:
+                downloader = YandexBooksDownloader()
+                downloader.api.token = "secret"
+                downloader.client = httpx.AsyncClient(
+                    transport=transport,
+                    follow_redirects=False,
+                )
+                api_path = Path(directory) / "book.epub"
+                external_path = Path(directory) / "page.bin"
+                await downloader.download_file(
+                    "https://api.bookmate.yandex.net/api/v5/books/test/content/v4",
+                    api_path,
+                )
+                await downloader.download_file(
+                    "https://cdn.example.test/page.bin",
+                    external_path,
+                )
+                self.assertEqual(seen_headers["api.bookmate.yandex.net"].get("auth-token"), "secret")
+                self.assertNotIn("auth-token", seen_headers["cdn.example.test"])
+                await downloader.client.aclose()
+
+        asyncio.run(run())
+
     def test_sanitize_filename_rejects_parent_components(self):
         self.assertNotIn("..", sanitize_filename(".."))
         self.assertEqual(sanitize_filename("/tmp"), "tmp")
