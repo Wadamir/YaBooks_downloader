@@ -19,8 +19,13 @@ make up
 Скачать ресурс можно через одноразовый CLI-контейнер:
 
 ```bash
-make cli ARGS="https://books.yandex.ru/books/dvorets-iz-zolota-i-slez-Poa4BeRq"
 make cli ARGS="--min_bitrate https://books.yandex.ru/audiobooks/UUID"
+```
+
+Пример:
+
+```bash
+make cli ARGS="https://books.yandex.ru/books/dvorets-iz-zolota-i-slez-Poa4BeRq"
 ```
 
 Скачанные файлы появятся в папке [MyBooks](MyBooks).

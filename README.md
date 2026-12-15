@@ -21,8 +21,13 @@ make up
 Download a resource through the one-off CLI container:
 
 ```bash
-make cli ARGS="https://books.yandex.ru/books/dvorets-iz-zolota-i-slez-Poa4BeRq"
 make cli ARGS="--min_bitrate https://books.yandex.ru/audiobooks/UUID"
+```
+
+Example:
+
+```bash
+make cli ARGS="https://books.yandex.ru/books/dvorets-iz-zolota-i-slez-Poa4BeRq"
 ```
 
 After downloading, files appear in [MyBooks](MyBooks). For Docker downloads,
