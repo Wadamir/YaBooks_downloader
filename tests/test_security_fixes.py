@@ -17,7 +17,7 @@ from src.utils.auth import extract_token, save_token_to_env
 
 class SecurityFixTests(unittest.TestCase):
     def test_extract_token_from_redirect_url_and_raw_token(self):
-        token = "y0_test-token"
+        token = "y0_test-token-that-is-long-enough"
         self.assertEqual(
             extract_token(f"https://example.test/callback#access_token={token}&token_type=Bearer"),
             token,
@@ -25,6 +25,8 @@ class SecurityFixTests(unittest.TestCase):
         self.assertEqual(extract_token(token), token)
         with self.assertRaises(ValueError):
             extract_token("https://example.test/callback")
+        with self.assertRaises(ValueError):
+            extract_token("y0_short")
 
     def test_save_token_updates_env_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -34,6 +36,7 @@ class SecurityFixTests(unittest.TestCase):
             content = env_path.read_text(encoding="utf-8")
             self.assertIn("YABOOK_AUTH_TOKEN=y0_new-token", content)
             self.assertIn("YABOOK_LANG=en", content)
+            self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
 
     def test_download_file_sends_token_only_to_api_host(self):
         async def run():

@@ -1,3 +1,4 @@
+import getpass
 import re
 import urllib.parse
 import webbrowser
@@ -18,9 +19,16 @@ def extract_token(raw_input: str) -> str:
 
     match = re.search(r"(?:access_token=)([^&\s]+)", raw_input)
     if match:
-        return urllib.parse.unquote(match.group(1))
+        token = urllib.parse.unquote(match.group(1))
+        if len(token) <= 20:
+            raise ValueError("The OAuth token is too short.")
+        return token
 
-    if raw_input.startswith("y0_") and not any(char.isspace() for char in raw_input):
+    if (
+        raw_input.startswith("y0_")
+        and len(raw_input) > 20
+        and not any(char.isspace() for char in raw_input)
+    ):
         return raw_input
 
     raise ValueError("Could not recognize an OAuth token.")
@@ -31,14 +39,14 @@ def fetch_token_interactive() -> str:
     print(f"\n   {AUTH_URL}\n")
     try:
         webbrowser.open(AUTH_URL)
-    except Exception:
+    except (webbrowser.Error, OSError):
         pass
 
     print(
         "2. After the redirect, copy the address from the browser address bar "
         "(or paste the token starting with y0_)."
     )
-    raw_input = input("Paste the URL or token here: ").strip()
+    raw_input = getpass.getpass("Paste the URL or token here: ").strip()
     return extract_token(raw_input)
 
 
@@ -58,4 +66,5 @@ def save_token_to_env(token: str, env_path: Path = Path(".env")) -> None:
         lines.append(f"YABOOK_AUTH_TOKEN={token}")
 
     env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    env_path.chmod(0o600)
     print(f"Token saved to {env_path.resolve()}")
