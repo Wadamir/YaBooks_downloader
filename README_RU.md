@@ -109,20 +109,9 @@ setup_logger(log_json=False)
 использует пару `start`/`finish`. В finish-событии есть `success=true` или
 `success=false`; при ошибке дополнительно передается поле `error`.
 
-Docker build and run:
+Docker Compose (после авторизации):
 
 ```bash
-docker build -t yabook-downloader YaBooks_downloader
-docker run --rm -v /opt/yabook:/app/MyBooks -e YABOOK_AUTH_TOKEN='ваш-токен' \
-  yabook-downloader --json-events --min_bitrate \
-  https://books.yandex.ru/audiobooks/UUID
-```
-
-Docker Compose (run from the directory containing `docker-compose.yml`):
-
-```bash
-cp .env.example .env
-# Добавьте YABOOK_AUTH_TOKEN в .env
 docker compose build
 docker compose run --rm yabooks --json-events --min_bitrate \
   https://books.yandex.ru/audiobooks/UUID
@@ -135,14 +124,8 @@ make setup
 make auth
 ```
 
-На macOS и Linux команда `make setup` создаст локальное окружение `.venv`
-и установит зависимости без изменения системного Python. Команда `make auth`
-откроет Yandex OAuth в браузере и сохранит токен в `YABOOK_AUTH_TOKEN`
-в файле `.env`.
-
 FFmpeg and ffprobe are installed inside the image. The download folder is
-mounted at `YaBooks_downloader/MyBooks`. The authorization token is read from
-`YABOOK_AUTH_TOKEN` in `.env`.
+mounted at `YaBooks_downloader/MyBooks`.
 
 ## API-сервис
 

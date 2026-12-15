@@ -115,34 +115,13 @@ an `error` field.
 
 ## Authorization
 
-Set `YABOOK_AUTH_TOKEN` in a `.env` file in the repository root:
-
-```env
-YABOOK_AUTH_TOKEN=your-yandex-books-token
-YABOOK_LANG=en
-YABOOK_JSON_EVENTS=1
-YABOOK_DOWNLOAD_DIR=MyBooks
-```
-
-Alternatively, start the interactive authorization flow:
-
 ```bash
 make setup
 make auth
 ```
 
-On macOS or Linux, `make setup` creates a local `.venv` and installs dependencies
-without modifying the system Python environment. `make auth` opens Yandex
-OAuth in a browser and saves the token to `YABOOK_AUTH_TOKEN` in `.env`.
-
-You can start from the example file:
-
-```bash
-cp .env.example .env
-```
-
-The token is available to the application as an environment variable. The
-legacy `token.txt` file is still supported as a fallback.
+`make setup` creates a local `.venv` and installs dependencies.
+`make auth` opens Yandex OAuth and saves the token to `.env`.
 
 The following settings can also be set in `.env`; their defaults match the
 application defaults:
@@ -166,22 +145,9 @@ YABOOK_MAX_KEEPALIVE_CONNECTIONS=5
 
 ## Docker
 
-Build and run directly:
+Use Docker Compose from the repository root after authorization:
 
 ```bash
-docker build -t yabook-downloader ./YaBooks_downloader
-docker run --rm \
-  -v "$(pwd)/YaBooks_downloader/MyBooks:/app/MyBooks" \
-  -e YABOOK_AUTH_TOKEN='your-token' \
-  yabook-downloader --json-events --min_bitrate \
-  https://books.yandex.ru/audiobooks/UUID
-```
-
-Or use Docker Compose from the repository root:
-
-```bash
-cp .env.example .env
-# Add YABOOK_AUTH_TOKEN to .env
 docker compose build
 docker compose run --rm yabooks --json-events --min_bitrate \
   https://books.yandex.ru/audiobooks/UUID
