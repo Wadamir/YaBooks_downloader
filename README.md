@@ -30,6 +30,13 @@ Example:
 make cli ARGS="https://books.yandex.ru/books/dvorets-iz-zolota-i-slez-Poa4BeRq"
 ```
 
+Quote URLs that contain `?` or `&`, especially in zsh:
+
+```bash
+docker compose run --rm yabooks python main.py --json-events --min_bitrate \
+  "https://books.yandex.ru/audiobooks/dyhanie-C4duQT3G?utm_place=post_sliderD"
+```
+
 After downloading, files appear in [MyBooks](MyBooks). For Docker downloads,
 this is mounted from `./MyBooks` on the host.
 
@@ -149,8 +156,8 @@ Use Docker Compose from the repository root after authorization:
 
 ```bash
 docker compose build
-docker compose run --rm yabooks --json-events --min_bitrate \
-  https://books.yandex.ru/audiobooks/UUID
+docker compose run --rm yabooks python main.py --json-events --min_bitrate \
+  "https://books.yandex.ru/audiobooks/UUID"
 ```
 
 FFmpeg and ffprobe are installed in the image. Downloads are stored in
@@ -226,7 +233,8 @@ Metadata-only examples:
 ```bash
 python main.py --metadata-only https://books.yandex.ru/books/UUID
 python main.py --metadata-only --metadata-format text https://books.yandex.ru/audiobooks/UUID
-docker compose run --rm yabooks --metadata-only https://books.yandex.ru/books/UUID
+docker compose run --rm yabooks python main.py --metadata-only \
+  "https://books.yandex.ru/books/UUID"
 ```
 
 The language can also be set through the environment:

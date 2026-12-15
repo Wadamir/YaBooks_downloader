@@ -28,6 +28,13 @@ make cli ARGS="--min_bitrate https://books.yandex.ru/audiobooks/UUID"
 make cli ARGS="https://books.yandex.ru/books/dvorets-iz-zolota-i-slez-Poa4BeRq"
 ```
 
+В zsh ссылки с `?` или `&` необходимо заключать в кавычки:
+
+```bash
+docker compose run --rm yabooks python main.py --json-events --min_bitrate \
+  "https://books.yandex.ru/audiobooks/dyhanie-C4duQT3G?utm_place=post_sliderD"
+```
+
 Скачанные файлы появятся в папке [MyBooks](MyBooks).
 
 Полезные команды Docker:
@@ -113,8 +120,8 @@ Docker Compose (после авторизации):
 
 ```bash
 docker compose build
-docker compose run --rm yabooks --json-events --min_bitrate \
-  https://books.yandex.ru/audiobooks/UUID
+docker compose run --rm yabooks python main.py --json-events --min_bitrate \
+  "https://books.yandex.ru/audiobooks/UUID"
 ```
 
 Для интерактивной авторизации запустите:
@@ -211,7 +218,8 @@ __Параметры (необязательные):__
 
 ```bash
 python main.py --metadata-only https://books.yandex.ru/books/UUID
-docker compose run --rm yabooks --metadata-only https://books.yandex.ru/books/UUID
+docker compose run --rm yabooks python main.py --metadata-only \
+  "https://books.yandex.ru/books/UUID"
 ```
 
 Язык интерфейса также можно задать переменной окружения:
