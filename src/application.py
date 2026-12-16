@@ -39,10 +39,10 @@ from src.utils.progress import emit, json_events_enabled, console_output_file
 from src.utils.utils import SystemExitException
 from src.utils.logger import setup_logger
 from src.utils.retention import cleanup_expired_files
-from src.services.library_registry import LibraryRegistry
+from src.db.library_registry import LibraryRegistry
 from src.i18n import t, set_language
 from src.context import DownloadContext, DownloadProgress
-from src.core import DownloadEngine
+from src.pipeline.engine import DownloadEngine
 from src.errors import (
     DownloadError,
     FFmpegNotAvailableError,

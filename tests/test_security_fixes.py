@@ -6,6 +6,7 @@ import zipfile
 import unittest
 from collections import OrderedDict
 from contextlib import closing
+from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import httpx
 from pydantic import ValidationError
 from fastapi.responses import FileResponse
 
-from src.api import YandexBooksApi
+from src.transport.yandex_books_api import YandexBooksApi
 from src.downloaders.base import YandexBooksDownloader
 from src.errors import AuthenticationError, DownloadError
 from src.application import YaBooksApp
@@ -27,10 +28,10 @@ from server import (
     restore_tasks,
     stop_process,
 )
-from src.services.task_store import TaskStore
+from src.db.task_store import TaskStore
 from src.utils.retention import cleanup_expired_files
-from src.services.storage import upload_completed_file
-from src.services.library_registry import LibraryRegistry
+from src.storage.backends import upload_completed_file
+from src.db.library_registry import LibraryRegistry
 from src.config import validate_storage_config
 
 
@@ -55,13 +56,13 @@ class SecurityFixTests(unittest.TestCase):
             client = mock.Mock()
             client.generate_presigned_url.return_value = "https://s3.test/signed"
             with (
-                mock.patch("src.services.storage.MYBOOKS_DIR", library),
-                mock.patch("src.services.storage.S3_BUCKET", "books-bucket"),
-                mock.patch("src.services.storage.S3_PREFIX", "library"),
-                mock.patch("src.services.storage.S3_PRESIGNED_URL_TTL", 3600),
-                mock.patch("src.services.storage.TASK_DB_PATH", Path(directory) / "tasks.sqlite3"),
-                mock.patch("src.services.storage.validate_storage_config"),
-                mock.patch("src.services.storage.create_s3_client", return_value=client),
+                mock.patch("src.storage.backends.MYBOOKS_DIR", library),
+                mock.patch("src.storage.backends.S3_BUCKET", "books-bucket"),
+                mock.patch("src.storage.backends.S3_PREFIX", "library"),
+                mock.patch("src.storage.backends.S3_PRESIGNED_URL_TTL", 3600),
+                mock.patch("src.storage.backends.TASK_DB_PATH", Path(directory) / "tasks.sqlite3"),
+                mock.patch("src.storage.backends.validate_storage_config"),
+                mock.patch("src.storage.backends.create_s3_client", return_value=client),
             ):
                 result = upload_completed_file(
                     book,
@@ -160,16 +161,17 @@ class SecurityFixTests(unittest.TestCase):
             }
             registry = mock.AsyncMock()
             registry.get_item.return_value = item
+            request = mock.Mock()
+            request.app.state = SimpleNamespace(library_registry=registry)
             with (
-                mock.patch("server.library_registry", registry),
                 mock.patch(
-                    "server.create_download_url",
+                    "src.http_api.routes.library.create_download_url",
                     side_effect=["https://s3.test/fresh-1", "https://s3.test/fresh-2"],
                 ) as signer,
-                mock.patch("server.S3_PRESIGNED_URL_TTL", 3600),
+                mock.patch("src.http_api.routes.library.S3_PRESIGNED_URL_TTL", 3600),
             ):
-                first = await get_library_download_link("object-1", mock.Mock())
-                second = await get_library_download_link("object-1", mock.Mock())
+                first = await get_library_download_link("object-1", request)
+                second = await get_library_download_link("object-1", request)
 
             self.assertEqual(first["download_url"], "https://s3.test/fresh-1")
             self.assertEqual(second["download_url"], "https://s3.test/fresh-2")
@@ -190,16 +192,16 @@ class SecurityFixTests(unittest.TestCase):
                 listing = await registry.list_items(limit=50, offset=0)
                 item = listing["items"][0]
                 request = mock.Mock()
+                request.app.state = SimpleNamespace(library_registry=registry)
                 request.url_for.return_value = (
                     "http://localhost:8000/library/" + item["object_id"] + "/download"
                 )
 
                 with (
-                    mock.patch("server.library_registry", registry),
-                    mock.patch("server.MYBOOKS_DIR", root),
+                    mock.patch("src.http_api.routes.library.MYBOOKS_DIR", root),
                 ):
                     result = await get_library_download_link(item["object_id"], request)
-                    response = await download_library_file(item["object_id"])
+                    response = await download_library_file(item["object_id"], request)
 
                 self.assertEqual(listing["total"], 1)
                 self.assertEqual(item["storage_backend"], "local")

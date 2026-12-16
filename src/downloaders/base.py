@@ -31,7 +31,7 @@ from src.errors import (
 )
 
 from src.utils.progress import console_output_file, emit
-from src.api import YandexBooksApi
+from src.transport.yandex_books_api import YandexBooksApi
 
 console = Console(file=console_output_file())
 

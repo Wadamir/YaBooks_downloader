@@ -3,7 +3,7 @@ import json
 import unittest
 
 from src.context import DownloadContext
-from src.core import DownloadEngine
+from src.pipeline.engine import DownloadEngine
 from src.errors import ChapterDownloadFailed, DownloadError, NetworkError
 
 

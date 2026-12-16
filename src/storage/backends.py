@@ -18,7 +18,7 @@ from src.config import (
     TASK_DB_PATH,
     validate_storage_config,
 )
-from src.services.library_registry import LibraryRegistry
+from src.db.library_registry import LibraryRegistry
 
 
 def create_s3_client() -> Any:

@@ -1,4 +1,4 @@
-"""HTTP API transport for Yandex Books."""
+"""Outbound HTTP client for the Yandex Books API."""
 
 from urllib.parse import urljoin, urlparse
 

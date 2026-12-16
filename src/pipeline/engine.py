@@ -3,16 +3,16 @@ import shutil
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from .context import DownloadContext, DownloadResult
-from .errors import (
+from src.context import DownloadContext, DownloadResult
+from src.errors import (
     ChapterDownloadFailed,
     DownloadError,
     NetworkError,
     YabooksError,
 )
-from .stages import DownloadStage
+from src.stages import DownloadStage
 from src.config import STORAGE_BACKEND
-from src.services.storage import register_local_file, upload_completed_file
+from src.storage.backends import register_local_file, upload_completed_file
 
 DownloadOperation = Callable[[DownloadContext], Awaitable[bool]]
 
