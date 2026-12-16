@@ -3,7 +3,7 @@ import json
 import os
 import sys
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
@@ -19,6 +19,21 @@ try:
     MAX_TASKS = max(1, int(os.getenv("YABOOK_MAX_TASKS", "200")))
 except ValueError:
     MAX_TASKS = 200
+
+
+async def stop_process(proc: asyncio.subprocess.Process, timeout: float = 5.0) -> None:
+    """Stop a child process and reap it before the worker exits."""
+    if proc.returncode is not None:
+        return
+
+    with suppress(ProcessLookupError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=timeout)
+    except asyncio.TimeoutError:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
 
 
 class TaskCreateRequest(BaseModel):
@@ -61,6 +76,8 @@ async def worker_loop() -> None:
 
         cmd.append(task["url"])
 
+        proc = None
+        stderr_task = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -96,6 +113,14 @@ async def worker_loop() -> None:
                 if not task.get("error"):
                     task["error"] = stderr_output.decode("utf-8", errors="replace").strip()
 
+        except asyncio.CancelledError:
+            if proc is not None:
+                await stop_process(proc)
+            if stderr_task is not None:
+                await asyncio.gather(stderr_task, return_exceptions=True)
+            task["status"] = "failed"
+            task["error"] = "API server is shutting down"
+            raise
         except Exception as exc:
             task["status"] = "failed"
             task["error"] = str(exc)
@@ -108,6 +133,8 @@ async def lifespan(app: FastAPI):
     worker = asyncio.create_task(worker_loop())
     yield
     worker.cancel()
+    with suppress(asyncio.CancelledError):
+        await worker
 
 
 app = FastAPI(title="YaBooks Downloader API", lifespan=lifespan)

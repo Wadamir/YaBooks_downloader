@@ -14,9 +14,24 @@ from src.errors import DownloadError
 from src.application import YaBooksApp
 from src.utils.utils import format_series_position, sanitize_filename
 from src.utils.auth import extract_token, save_token_to_env
+from server import stop_process
 
 
 class SecurityFixTests(unittest.TestCase):
+    def test_stop_process_terminates_and_reaps_child(self):
+        async def run():
+            process = await asyncio.create_subprocess_exec(
+                __import__("sys").executable,
+                "-c",
+                "import time; time.sleep(30)",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            await stop_process(process)
+            self.assertIsNotNone(process.returncode)
+
+        asyncio.run(run())
+
     def test_task_url_accepts_only_books_yandex_ru(self):
         from server import TaskCreateRequest
 
