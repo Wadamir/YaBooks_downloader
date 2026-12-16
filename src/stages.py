@@ -10,5 +10,6 @@ class DownloadStage(StrEnum):
     FETCHING_INFO = "fetching_info"
     INFO_READY = "info_ready"
     DOWNLOADING = "downloading"
+    UPLOADING = "uploading"
     MERGING = "merging"
     FINISHED = "finished"

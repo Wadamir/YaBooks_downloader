@@ -22,3 +22,6 @@ beautifulsoup4==4.15.0
 # API framework and server
 fastapi>=0.115.0
 uvicorn>=0.32.0
+
+# S3-compatible object storage uploads and presigned download links
+boto3==1.45.1

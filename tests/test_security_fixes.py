@@ -1,14 +1,17 @@
 import asyncio
 import os
+import sqlite3
 import tempfile
 import zipfile
 import unittest
 from collections import OrderedDict
+from contextlib import closing
 from unittest import mock
 from pathlib import Path
 
 import httpx
 from pydantic import ValidationError
+from fastapi.responses import FileResponse
 
 from src.api import YandexBooksApi
 from src.downloaders.base import YandexBooksDownloader
@@ -17,12 +20,197 @@ from src.application import YaBooksApp
 from src.utils.utils import format_series_position, sanitize_filename
 from src.utils.auth import extract_token, save_token_to_env
 from src.auth import get_auth_token_async
-from server import resolve_language, restore_tasks, stop_process
-from src.task_store import TaskStore
+from server import (
+    download_library_file,
+    get_library_download_link,
+    resolve_language,
+    restore_tasks,
+    stop_process,
+)
+from src.services.task_store import TaskStore
 from src.utils.retention import cleanup_expired_files
+from src.services.storage import upload_completed_file
+from src.services.library_registry import LibraryRegistry
+from src.config import validate_storage_config
 
 
 class SecurityFixTests(unittest.TestCase):
+    def test_s3_configuration_requires_bucket_and_credentials(self):
+        with (
+            mock.patch("src.config.STORAGE_BACKEND", "s3"),
+            mock.patch("src.config.S3_ENDPOINT_URL", "https://s3.test"),
+            mock.patch("src.config.S3_BUCKET", ""),
+            mock.patch("src.config.S3_ACCESS_KEY", ""),
+            mock.patch("src.config.S3_SECRET_KEY", ""),
+        ):
+            with self.assertRaisesRegex(ValueError, "YABOOK_S3_BUCKET"):
+                validate_storage_config()
+
+    def test_s3_upload_creates_private_presigned_download_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = Path(directory) / "MyBooks"
+            book = library / "Author" / "Book.epub"
+            book.parent.mkdir(parents=True)
+            book.write_bytes(b"epub")
+            client = mock.Mock()
+            client.generate_presigned_url.return_value = "https://s3.test/signed"
+            with (
+                mock.patch("src.services.storage.MYBOOKS_DIR", library),
+                mock.patch("src.services.storage.S3_BUCKET", "books-bucket"),
+                mock.patch("src.services.storage.S3_PREFIX", "library"),
+                mock.patch("src.services.storage.S3_PRESIGNED_URL_TTL", 3600),
+                mock.patch("src.services.storage.TASK_DB_PATH", Path(directory) / "tasks.sqlite3"),
+                mock.patch("src.services.storage.validate_storage_config"),
+                mock.patch("src.services.storage.create_s3_client", return_value=client),
+            ):
+                result = upload_completed_file(
+                    book,
+                    title="Book",
+                    author="Author",
+                    resource_uuid="book-1",
+                    content_type="book",
+                )
+
+            client.upload_file.assert_called_once_with(
+                str(book.resolve()),
+                "books-bucket",
+                "library/Author/Book.epub",
+                ExtraArgs={"ContentType": "application/epub+zip"},
+            )
+            client.generate_presigned_url.assert_called_once_with(
+                "get_object",
+                Params={"Bucket": "books-bucket", "Key": "library/Author/Book.epub"},
+                ExpiresIn=3600,
+                HttpMethod="GET",
+            )
+            self.assertEqual(result["download_url"], "https://s3.test/signed")
+            self.assertEqual(result["title"], "Book")
+            self.assertEqual(result["format"], "epub")
+            self.assertEqual(result["storage_backend"], "s3")
+            self.assertIsNone(result["file_path"])
+
+    def test_s3_library_registry_persists_and_lists_objects(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                registry = LibraryRegistry(Path(directory) / "library.sqlite3")
+                await registry.initialize()
+                registry.register_sync({
+                    "object_id": "object-1",
+                    "storage_backend": "s3",
+                    "object_key": "books/Author/Book.epub",
+                    "file_path": None,
+                    "title": "Book",
+                    "author": "Author",
+                    "resource_uuid": "book-1",
+                    "content_type": "book",
+                    "format": "epub",
+                    "size_bytes": 4,
+                    "uploaded_at": "2026-01-01T00:00:00+00:00",
+                })
+                # A new registry instance models an API process after restart.
+                restarted_registry = LibraryRegistry(registry.database_path)
+                listing = await restarted_registry.list_items(limit=50, offset=0)
+                item = await restarted_registry.get_item("object-1")
+                self.assertEqual(listing["total"], 1)
+                self.assertEqual(listing["items"][0]["object_key"], "books/Author/Book.epub")
+                self.assertEqual(item["title"], "Book")
+            self.assertEqual(item["storage_backend"], "s3")
+
+        asyncio.run(run())
+
+    def test_library_registry_migrates_existing_s3_catalog(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                database_path = Path(directory) / "tasks.sqlite3"
+                with closing(sqlite3.connect(database_path)) as connection:
+                    connection.execute(
+                        """CREATE TABLE s3_library (
+                               object_id TEXT PRIMARY KEY,
+                               object_key TEXT NOT NULL UNIQUE,
+                               title TEXT NOT NULL,
+                               author TEXT,
+                               resource_uuid TEXT,
+                               content_type TEXT,
+                               size_bytes INTEGER NOT NULL,
+                               uploaded_at TEXT NOT NULL
+                           )"""
+                    )
+                    connection.execute(
+                        """INSERT INTO s3_library VALUES
+                           ('old-1', 'books/Old.epub', 'Old', 'Author', 'uuid',
+                            'book', 10, '2026-01-01T00:00:00+00:00')"""
+                    )
+                    connection.commit()
+
+                registry = LibraryRegistry(database_path)
+                await registry.initialize()
+                item = await registry.get_item("old-1")
+                self.assertEqual(item["storage_backend"], "s3")
+                self.assertEqual(item["object_key"], "books/Old.epub")
+                self.assertIsNone(item["format"])
+
+        asyncio.run(run())
+
+    def test_library_link_endpoint_signs_registered_object_on_demand(self):
+        async def run():
+            item = {
+                "object_id": "object-1",
+                "storage_backend": "s3",
+                "object_key": "books/Book.epub",
+            }
+            registry = mock.AsyncMock()
+            registry.get_item.return_value = item
+            with (
+                mock.patch("server.library_registry", registry),
+                mock.patch(
+                    "server.create_download_url",
+                    side_effect=["https://s3.test/fresh-1", "https://s3.test/fresh-2"],
+                ) as signer,
+                mock.patch("server.S3_PRESIGNED_URL_TTL", 3600),
+            ):
+                first = await get_library_download_link("object-1", mock.Mock())
+                second = await get_library_download_link("object-1", mock.Mock())
+
+            self.assertEqual(first["download_url"], "https://s3.test/fresh-1")
+            self.assertEqual(second["download_url"], "https://s3.test/fresh-2")
+            self.assertEqual(signer.call_count, 2)
+
+        asyncio.run(run())
+
+    def test_local_files_are_indexed_and_have_a_stable_library_download_url(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "MyBooks"
+                book = root / "Author" / "Local Book.epub"
+                book.parent.mkdir(parents=True)
+                book.write_bytes(b"epub")
+                registry = LibraryRegistry(Path(directory) / "tasks.sqlite3")
+                await registry.initialize()
+                await registry.index_local_files(root)
+                listing = await registry.list_items(limit=50, offset=0)
+                item = listing["items"][0]
+                request = mock.Mock()
+                request.url_for.return_value = (
+                    "http://localhost:8000/library/" + item["object_id"] + "/download"
+                )
+
+                with (
+                    mock.patch("server.library_registry", registry),
+                    mock.patch("server.MYBOOKS_DIR", root),
+                ):
+                    result = await get_library_download_link(item["object_id"], request)
+                    response = await download_library_file(item["object_id"])
+
+                self.assertEqual(listing["total"], 1)
+                self.assertEqual(item["storage_backend"], "local")
+                self.assertEqual(item["title"], "Local Book")
+                self.assertEqual(result["download_url"], request.url_for.return_value)
+                self.assertIsNone(result["url_expires_in"])
+                self.assertIsInstance(response, FileResponse)
+                self.assertEqual(Path(response.path), book.resolve())
+
+        asyncio.run(run())
+
     def test_retention_deletes_only_files_older_than_configured_days(self):
         with tempfile.TemporaryDirectory() as directory:
             library = Path(directory) / "MyBooks"

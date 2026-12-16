@@ -94,6 +94,7 @@ setup_logger(log_json=False)
 | `progress` | `stage=reading_info` | Чтение метаданных ресурса |
 | `progress` | `stage=downloading_chapters`, `done`, `total` | Прогресс скачивания глав |
 | `progress` | `stage=merging_audiobook` | Начало объединения FFmpeg |
+| `storage_uploading` | `storage_backend=s3` | Готовый файл выгружается в S3 |
 | `progress` | `stage=downloading`, `done`, `total` | Прогресс скачивания для книг и комиксов |
 | `progress` | `stage=merging` | Общая стадия объединения для неаудиокниг |
 | `console` | `level=info\|warning\|error`, `message` | Текст консоли в JSON-протоколе |
@@ -109,7 +110,7 @@ setup_logger(log_json=False)
 | `chapter_speed` | `number`, `chapter`, поля скорости скачивания | Статистика передачи главы |
 | `merge_started` | `chapters` | Начато объединение FFmpeg |
 | `merge_completed` | `file_path`, `size_bytes` | Объединение FFmpeg завершено |
-| `completed` | `file_path`, `size_bytes` | Скачивание завершено |
+| `completed` | `file_path`, `download_url`, `object_key`, `size_bytes` | Скачивание и сохранение завершены |
 | `failed` | `error` | Скачивание завершилось ошибкой |
 
 Для каждой главы и страницы API отправляются два JSON-события жизненного
@@ -144,6 +145,27 @@ Docker Compose запускает FastAPI по адресу `http://127.0.0.1:80
 которых старше указанного числа дней. В CLI очистка выполняется при каждом
 запуске; API очищает при старте и затем раз в сутки. Значение `0` по умолчанию
 отключает удаление.
+Эта настройка удаляет только локальные файлы; срок хранения объектов в S3
+задаётся lifecycle-политикой бакета. В режиме S3 локальный итоговый файл
+удаляется сразу после успешной выгрузки.
+Для выгрузки готовых файлов в S3 задайте `YABOOK_STORAGE_BACKEND=s3` и
+заполните endpoint, bucket, access key и secret key в `.env`. Скачивание,
+создание EPUB/CBZ и объединение аудиокниг остаются локальными; после успешной
+выгрузки локальный итоговый файл удаляется. Для Beget используются регион
+`ru1` и endpoint `https://s3.ru1.storage.beget.cloud`. API локально формирует
+подписанную ссылку на скачивание; по умолчанию она действует 24 часа.
+Срок задаётся через `YABOOK_S3_PRESIGNED_URL_TTL` в секундах, максимум — 7
+дней. Оставьте бакет приватным и защитите `.env`.
+Во время передачи статус API-задачи — `uploading` («выгрузка»); в результате
+и событии `completed` будут `download_url` и ключ объекта `object_key`.
+Все готовые файлы, независимо от локального или S3-хранилища, попадают в общий
+SQLite-реестр на постоянном Docker volume. При старте API существующие локальные
+EPUB/CBZ/M4B также индексируются. Посмотреть каталог можно через
+`GET /library?limit=50&offset=0`; ответ включает `object_id`, backend, название,
+автора, формат, размер и дату сохранения. Для получения ссылки вызовите
+`GET /library/{object_id}/link`: для локального файла вернётся URL API, для S3 —
+новая временная подписанная ссылка. S3-файлы остаются в бакете до ручного
+удаления или применения lifecycle-политики.
 Задачи и события прогресса хранятся в постоянном Docker volume
 `yabooks_data` и сохраняются при пересоздании контейнера. Поставленные в
 очередь задачи продолжат выполняться после запуска; прерванные во время
@@ -166,6 +188,8 @@ curl -X POST http://127.0.0.1:8000/tasks \
 ```bash
 curl http://127.0.0.1:8000/tasks/TASK_ID
 curl -N http://127.0.0.1:8000/tasks/TASK_ID/events
+curl 'http://127.0.0.1:8000/library?limit=50&offset=0'
+curl http://127.0.0.1:8000/library/OBJECT_ID/link
 ```
 
 Интерактивная документация API доступна по адресу
@@ -182,6 +206,14 @@ YABOOK_LANG=en
 YABOOK_JSON_EVENTS=1
 YABOOK_DOWNLOAD_DIR=MyBooks
 YABOOK_FILE_RETENTION_DAYS=0
+YABOOK_STORAGE_BACKEND=local
+YABOOK_S3_ENDPOINT_URL=https://s3.ru1.storage.beget.cloud
+YABOOK_S3_BUCKET=
+YABOOK_S3_ACCESS_KEY=
+YABOOK_S3_SECRET_KEY=
+YABOOK_S3_REGION=ru1
+YABOOK_S3_PREFIX=books
+YABOOK_S3_PRESIGNED_URL_TTL=86400
 YABOOK_HTTP_TIMEOUT=120
 YABOOK_LOG_LEVEL=INFO
 YABOOK_LOG_JSON=1

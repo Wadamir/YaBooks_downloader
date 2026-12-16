@@ -101,6 +101,7 @@ Example events:
 | `progress` | `stage=reading_info` | Resource metadata is being read |
 | `progress` | `stage=downloading_chapters`, `done`, `total` | Chapter download progress |
 | `progress` | `stage=merging_audiobook` | FFmpeg merge has started |
+| `storage_uploading` | `storage_backend=s3` | Finished file is being uploaded to S3 |
 | `progress` | `stage=downloading`, `done`, `total` | Download progress for books and comics |
 | `progress` | `stage=merging` | Generic merge stage for non-audiobook resources |
 | `console` | `level=info\|warning\|error`, `message` | Console text in the JSON protocol |
@@ -116,7 +117,7 @@ Example events:
 | `chapter_speed` | `number`, `chapter`, download and average speed fields | Chapter transfer statistics |
 | `merge_started` | `chapters` | FFmpeg merge started |
 | `merge_completed` | `file_path`, `size_bytes` | FFmpeg merge completed |
-| `completed` | `file_path`, `size_bytes` | Download completed |
+| `completed` | `file_path`, `download_url`, `object_key`, `size_bytes` | Download and selected storage operation completed |
 | `failed` | `error` | Download failed |
 
 Every chapter and API page has a pair of JSON lifecycle records: `status=start`
@@ -144,6 +145,14 @@ YABOOK_DOWNLOAD_RETRY_DELAY=2
 YABOOK_TITLE_MAX_LENGTH=60
 YABOOK_DOWNLOAD_DIR=MyBooks
 YABOOK_FILE_RETENTION_DAYS=0
+YABOOK_STORAGE_BACKEND=local
+YABOOK_S3_ENDPOINT_URL=https://s3.ru1.storage.beget.cloud
+YABOOK_S3_BUCKET=
+YABOOK_S3_ACCESS_KEY=
+YABOOK_S3_SECRET_KEY=
+YABOOK_S3_REGION=ru1
+YABOOK_S3_PREFIX=books
+YABOOK_S3_PRESIGNED_URL_TTL=86400
 YABOOK_HTTP_TIMEOUT=120
 YABOOK_LOG_LEVEL=INFO
 YABOOK_LOG_JSON=1
@@ -180,6 +189,26 @@ Set `YABOOK_FILE_RETENTION_DAYS` to a positive number to delete files older
 than that many days from `MyBooks`. Cleanup runs on each CLI start, at API
 startup, and daily while the API is running. The default `0` disables
 automatic deletion. File age is based on modification time.
+This setting only removes local files; S3 objects are retained according to
+the bucket's own lifecycle policy. In S3 mode the local final file is removed
+immediately after a successful upload.
+Set `YABOOK_STORAGE_BACKEND=s3` to upload finished files to S3. Downloading,
+EPUB/CBZ generation, and audiobook merging still happen locally; after a
+successful upload, the local final file is removed. Set the endpoint, bucket,
+access key, and secret key in `.env`. Beget uses region `ru1` and endpoint
+`https://s3.ru1.storage.beget.cloud`. The API returns a locally generated
+presigned download URL, valid for `YABOOK_S3_PRESIGNED_URL_TTL` seconds
+(default 24 hours, maximum 7 days). Keep the bucket private and protect `.env`.
+During transfer the API task status is `uploading`; the completed event and
+task result include the presigned `download_url` and its `object_key`.
+Every finished file is recorded in one SQLite catalog on the persistent Docker
+volume, whether it is stored locally or in S3. On startup, existing local
+EPUB/CBZ/M4B files are indexed too. Browse it with
+`GET /library?limit=50&offset=0`; entries include an `object_id`, backend, title,
+author, format, size, and save time. Request a URL at
+`GET /library/{object_id}/link`: local files return an API download URL, while
+S3 objects get a newly signed temporary link. S3 objects remain in the bucket
+until manually deleted or removed by a lifecycle policy.
 Task records and progress events are stored in the persistent Docker volume
 `yabooks_data` and survive container recreation. Tasks that were queued are
 reloaded after startup; a task interrupted while running is marked failed and
@@ -200,6 +229,8 @@ The response contains a `task_id`. Check its status or subscribe to events:
 ```bash
 curl http://127.0.0.1:8000/tasks/TASK_ID
 curl -N http://127.0.0.1:8000/tasks/TASK_ID/events
+curl 'http://127.0.0.1:8000/library?limit=50&offset=0'
+curl http://127.0.0.1:8000/library/OBJECT_ID/link
 ```
 
 Interactive API documentation is available at

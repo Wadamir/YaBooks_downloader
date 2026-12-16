@@ -72,6 +72,23 @@ def set_json_events_enabled(enabled: bool) -> None:
     os.environ["YABOOK_JSON_EVENTS"] = "1" if enabled else "0"
 
 
+def validate_storage_config() -> None:
+    if STORAGE_BACKEND not in {"local", "s3"}:
+        raise ValueError("YABOOK_STORAGE_BACKEND must be 'local' or 's3'")
+    if STORAGE_BACKEND == "s3":
+        required = {
+            "YABOOK_S3_ENDPOINT_URL": S3_ENDPOINT_URL,
+            "YABOOK_S3_BUCKET": S3_BUCKET,
+            "YABOOK_S3_ACCESS_KEY": S3_ACCESS_KEY,
+            "YABOOK_S3_SECRET_KEY": S3_SECRET_KEY,
+        }
+        missing = [name for name, value in required.items() if not value]
+        if missing:
+            raise ValueError("Missing S3 configuration: " + ", ".join(missing))
+        if not S3_ENDPOINT_URL.startswith(("https://", "http://")):
+            raise ValueError("YABOOK_S3_ENDPOINT_URL must be an HTTP(S) URL")
+
+
 _load_env_file()
 
 BASE_URL = "https://api.bookmate.yandex.net/api/v5"
@@ -85,6 +102,17 @@ MAX_TASKS = _env_int("YABOOK_MAX_TASKS", 200, 1)
 TASK_DB_PATH = Path(
     os.getenv("YABOOK_TASK_DB", "data/tasks.sqlite3").strip()
     or "data/tasks.sqlite3"
+)
+
+STORAGE_BACKEND = os.getenv("YABOOK_STORAGE_BACKEND", "local").strip().lower()
+S3_ENDPOINT_URL = os.getenv("YABOOK_S3_ENDPOINT_URL", "").strip().rstrip("/")
+S3_BUCKET = os.getenv("YABOOK_S3_BUCKET", "").strip()
+S3_ACCESS_KEY = os.getenv("YABOOK_S3_ACCESS_KEY", "").strip()
+S3_SECRET_KEY = os.getenv("YABOOK_S3_SECRET_KEY", "").strip()
+S3_REGION = os.getenv("YABOOK_S3_REGION", "ru1").strip() or "ru1"
+S3_PREFIX = os.getenv("YABOOK_S3_PREFIX", "books").strip().strip("/")
+S3_PRESIGNED_URL_TTL = min(
+    _env_int("YABOOK_S3_PRESIGNED_URL_TTL", 86400, 60), 604800
 )
 
 MYBOOKS_DIR = Path(os.getenv("YABOOK_DOWNLOAD_DIR", "MyBooks").strip() or "MyBooks")

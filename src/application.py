@@ -27,6 +27,8 @@ from src.config import (
     LOG_LEVEL,
     LOG_JSON,
     FILE_RETENTION_DAYS,
+    TASK_DB_PATH,
+    validate_storage_config,
 )
 from src.auth import get_auth_token
 from src.downloaders.base import YandexBooksDownloader
@@ -37,6 +39,7 @@ from src.utils.progress import emit, json_events_enabled, console_output_file
 from src.utils.utils import SystemExitException
 from src.utils.logger import setup_logger
 from src.utils.retention import cleanup_expired_files
+from src.services.library_registry import LibraryRegistry
 from src.i18n import t, set_language
 from src.context import DownloadContext, DownloadProgress
 from src.core import DownloadEngine
@@ -150,11 +153,20 @@ class YaBooksApp:
                 emit("progress", stage="merging_audiobook")
             else:
                 emit("progress", stage="merging")
+        elif stage == DownloadStage.UPLOADING:
+            emit("storage_uploading", storage_backend="s3")
         elif stage == DownloadStage.FINISHED:
             emit(
                 "completed",
                 file_path=data.get("file_path"),
                 size_bytes=data.get("size_bytes"),
+                storage_backend=data.get("storage_backend", "local"),
+                object_id=data.get("object_id"),
+                object_key=data.get("object_key"),
+                download_url=data.get("download_url"),
+                url_expires_in=data.get("url_expires_in"),
+                title=data.get("title"),
+                author=data.get("author"),
             )
 
     @staticmethod
@@ -222,9 +234,14 @@ class YaBooksApp:
         return True
 
     async def initialize(self):
+        validate_storage_config()
         await asyncio.to_thread(
             cleanup_expired_files, MYBOOKS_DIR, FILE_RETENTION_DAYS
         )
+        registry = LibraryRegistry(TASK_DB_PATH)
+        await registry.initialize()
+        await registry.prune_missing_local_files()
+        await registry.index_local_files(MYBOOKS_DIR)
         token = get_auth_token()
         await self.downloader.initialize(token)
         self.ffmpeg_available = await asyncio.to_thread(self._check_ffmpeg_sync)

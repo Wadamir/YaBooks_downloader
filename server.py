@@ -1,29 +1,36 @@
 import asyncio
 import json
+import mimetypes
 import sys
 import uuid
 from contextlib import asynccontextmanager, suppress
 from collections import OrderedDict
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, field_validator
 from src.config import (
     DEFAULT_LANGUAGE,
     FILE_RETENTION_DAYS,
     MAX_TASKS,
     MYBOOKS_DIR,
+    S3_PRESIGNED_URL_TTL,
     TASK_DB_PATH,
+    validate_storage_config,
 )
-from src.task_store import TaskStore
+from src.services.task_store import TaskStore
+from src.services.library_registry import LibraryRegistry
+from src.services.storage import create_download_url
 from src.utils.retention import cleanup_expired_files
 
 # Storage for tasks and task queue
 tasks_db: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 task_queue: asyncio.Queue[str] = asyncio.Queue()
 task_store = TaskStore(TASK_DB_PATH)
+library_registry = LibraryRegistry(TASK_DB_PATH)
 
 
 async def stop_process(proc: asyncio.subprocess.Process, timeout: float = 5.0) -> None:
@@ -77,7 +84,7 @@ async def restore_tasks(
 ) -> None:
     """Restore task history and requeue work that had not started yet."""
     for task in await store.load_tasks():
-        if task["status"] == "running":
+        if task["status"] in {"running", "uploading"}:
             task["status"] = "failed"
             task["error"] = "Task was interrupted by an API server restart"
             interrupted_event = {
@@ -99,6 +106,7 @@ async def retention_loop() -> None:
         await asyncio.to_thread(
             cleanup_expired_files, MYBOOKS_DIR, FILE_RETENTION_DAYS
         )
+        await library_registry.prune_missing_local_files()
         await asyncio.sleep(24 * 60 * 60)
 
 
@@ -148,7 +156,10 @@ async def worker_loop() -> None:
                     event_data = json.loads(decoded)
                     task["events"].append(event_data)
                     await task_store.add_event(task_id, event_data)
-                    if event_data.get("event") == "completed":
+                    if event_data.get("event") == "storage_uploading":
+                        task["status"] = "uploading"
+                        await task_store.save_task(task)
+                    elif event_data.get("event") == "completed":
                         task["result"] = event_data
                     elif event_data.get("event") == "failed":
                         task["error"] = event_data.get("error")
@@ -183,7 +194,12 @@ async def worker_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_storage_config()
     await task_store.initialize()
+    await library_registry.initialize()
+    await asyncio.to_thread(cleanup_expired_files, MYBOOKS_DIR, FILE_RETENTION_DAYS)
+    await library_registry.prune_missing_local_files()
+    await library_registry.index_local_files(MYBOOKS_DIR)
     await restore_tasks(task_store, tasks_db, task_queue)
 
     worker = asyncio.create_task(worker_loop())
@@ -198,6 +214,66 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="YaBooks Downloader API", lifespan=lifespan)
+
+
+@app.get("/library")
+async def list_library(limit: int = 50, offset: int = 0) -> Dict[str, Any]:
+    if limit < 1 or limit > 200 or offset < 0:
+        raise HTTPException(status_code=422, detail="Invalid pagination parameters")
+    result = await library_registry.list_items(limit=limit, offset=offset)
+    for item in result["items"]:
+        item.pop("object_key", None)
+        item.pop("file_path", None)
+    return result
+
+
+@app.get("/library/{object_id}/link")
+async def get_library_download_link(object_id: str, request: Request) -> Dict[str, Any]:
+    item = await library_registry.get_item(object_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Library item not found")
+    if item["storage_backend"] == "s3":
+        try:
+            download_url = await asyncio.to_thread(
+                create_download_url, item["object_key"]
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502, detail="Could not create S3 download link"
+            ) from exc
+        expires_in = S3_PRESIGNED_URL_TTL
+    else:
+        download_url = str(
+            request.url_for("download_library_file", object_id=object_id)
+        )
+        expires_in = None
+    return {
+        "object_id": item["object_id"],
+        "storage_backend": item["storage_backend"],
+        "object_key": item["object_key"],
+        "download_url": download_url,
+        "url_expires_in": expires_in,
+    }
+
+
+@app.get("/library/{object_id}/download", name="download_library_file")
+async def download_library_file(object_id: str) -> FileResponse:
+    item = await library_registry.get_item(object_id)
+    if item is None or item["storage_backend"] != "local":
+        raise HTTPException(status_code=404, detail="Local library item not found")
+    file_path = Path(item["file_path"])
+    try:
+        resolved_file = file_path.resolve(strict=True)
+        resolved_file.relative_to(MYBOOKS_DIR.resolve())
+    except (OSError, ValueError):
+        await library_registry.prune_missing_local_files()
+        raise HTTPException(status_code=404, detail="Local library file not found")
+    media_type = mimetypes.guess_type(resolved_file.name)[0]
+    return FileResponse(
+        resolved_file,
+        media_type=media_type or "application/octet-stream",
+        filename=resolved_file.name,
+    )
 
 
 @app.post("/tasks")

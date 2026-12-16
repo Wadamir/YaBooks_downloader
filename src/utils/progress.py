@@ -49,6 +49,7 @@ def emit(event: str, **data: Any) -> None:
         "stage",
         "metadata",
         "progress",
+        "storage_uploading",
         "download_lifecycle",
         "chapter_started",
         "chapter_retry",

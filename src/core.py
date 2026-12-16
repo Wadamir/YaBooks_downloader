@@ -11,6 +11,8 @@ from .errors import (
     YabooksError,
 )
 from .stages import DownloadStage
+from src.config import STORAGE_BACKEND
+from src.services.storage import register_local_file, upload_completed_file
 
 DownloadOperation = Callable[[DownloadContext], Awaitable[bool]]
 
@@ -54,11 +56,39 @@ class DownloadEngine:
                                     f"Output file was not created: {output_path}"
                                 )
                             size_bytes = output_path.stat().st_size
+                            title = context.title
+                            author = ", ".join(
+                                str(author)
+                                for author in context.metadata.get("authors", [])
+                                if author
+                            ) or None
+                            if STORAGE_BACKEND == "s3":
+                                context.on_progress(DownloadStage.UPLOADING)
+                                storage_info = await asyncio.to_thread(
+                                    upload_completed_file,
+                                    output_path,
+                                    title=title,
+                                    author=author,
+                                    resource_uuid=context.uuid,
+                                    content_type=context.content_type,
+                                )
+                                await asyncio.to_thread(
+                                    output_path.unlink, missing_ok=True
+                                )
+                            else:
+                                storage_info = await asyncio.to_thread(
+                                    register_local_file,
+                                    output_path,
+                                    title=title,
+                                    author=author,
+                                    resource_uuid=context.uuid,
+                                    content_type=context.content_type,
+                                )
                             context.on_progress(
                                 DownloadStage.FINISHED,
                                 {
-                                    "file_path": str(output_path.resolve()),
                                     "size_bytes": size_bytes,
+                                    **storage_info,
                                 },
                             )
                             return DownloadResult(True, context)
