@@ -77,8 +77,6 @@ class DownloadEngine:
                         last_error = exc
                     except YabooksError:
                         raise
-                    except Exception as exc:
-                        last_error = exc
 
                     if attempt < self.retry_attempts:
                         await asyncio.sleep(self.retry_delay)

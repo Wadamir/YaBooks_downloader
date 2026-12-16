@@ -60,6 +60,26 @@ class DownloadEngineTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_does_not_retry_unexpected_exception(self):
+        async def run():
+            calls = 0
+
+            async def operation(context):
+                nonlocal calls
+                calls += 1
+                raise ValueError("unexpected data shape")
+
+            engine = DownloadEngine(
+                max_concurrent_downloads=1,
+                retry_attempts=3,
+                retry_delay=0,
+            )
+            with self.assertRaisesRegex(ValueError, "unexpected data shape"):
+                await engine.download(self.context, operation)
+            self.assertEqual(calls, 1)
+
+        asyncio.run(run())
+
     def test_chapter_failure_contains_only_serializable_fields(self):
         cause = NetworkError("connection lost")
         failed_chapters = [{
