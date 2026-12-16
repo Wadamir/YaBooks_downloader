@@ -216,6 +216,56 @@ must be submitted again. `docker compose down -v` removes this task history.
 The API accepts `ru` and `en` for `lang`; unsupported values fall back to a
 valid `YABOOK_LANG`, or `en` if that setting is also unsupported.
 
+### Shared Docker network for external clients
+
+Other containers, such as a Telegram bot, can use the downloader API when they
+are attached to the same Docker network. The `yabooks` service joins
+`yabooks-net`, which this Compose project creates automatically when started:
+
+```yaml
+services:
+  yabooks:
+    # remaining configuration
+    networks:
+      - yabooks-net
+    ports:
+      - "127.0.0.1:${YABOOK_API_PORT:-8000}:8000"
+
+networks:
+  yabooks-net:
+    name: yabooks-net
+```
+
+In the other project's Compose file, declare the same network as external:
+
+```yaml
+services:
+  bot:
+    # remaining configuration
+    networks:
+      - yabooks-net
+    environment:
+      YABOOK_API_URL: http://yabooks:8000
+
+networks:
+  yabooks-net:
+    external: true
+    name: yabooks-net
+```
+
+Start the downloader Compose project first so it creates the network, then
+start the client project. Containers can reach the API at
+`http://yabooks:8000`, using the downloader service name. They do not need the
+container name `yabooks-worker` or `localhost` for this connection.
+
+The published port `127.0.0.1:${YABOOK_API_PORT:-8000}:8000` is for access from
+the Docker host; container-to-container traffic uses the shared network. Changing
+the host port does not change the internal address `http://yabooks:8000`.
+
+Compose creates the network when the downloader project starts, so no separate
+network creation command is needed. Do not remove the network while other
+Compose projects use it.
+
 Create a download task:
 
 ```bash

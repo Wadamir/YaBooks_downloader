@@ -8,6 +8,8 @@ services:
     user: "${YABOOK_UID:-1000}:${YABOOK_GID:-1000}"
     ports:
       - "127.0.0.1:${YABOOK_API_PORT:-8000}:8000"
+    networks:
+      - yabooks-net
     environment:
       YABOOK_AUTH_TOKEN: ${YABOOK_AUTH_TOKEN:-}
       YABOOK_LANG: ${YABOOK_LANG:-en}
@@ -44,3 +46,7 @@ services:
 
 volumes:
   yabooks_data:
+
+networks:
+  yabooks-net:
+    name: yabooks-net
