@@ -54,11 +54,41 @@ def _env_bool(name: str, default: bool) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def env_bool(name: str, default: bool = False) -> bool:
+    """Read a boolean environment setting after loading the project .env."""
+    return _env_bool(name, default)
+
+
+def get_auth_token_env() -> str:
+    """Read the configured authentication token."""
+    return os.getenv("YABOOK_AUTH_TOKEN", "").strip()
+
+
+def set_auth_token_env(token: str) -> None:
+    os.environ["YABOOK_AUTH_TOKEN"] = token
+
+
+def set_json_events_enabled(enabled: bool) -> None:
+    os.environ["YABOOK_JSON_EVENTS"] = "1" if enabled else "0"
+
+
 _load_env_file()
 
 BASE_URL = "https://api.bookmate.yandex.net/api/v5"
 
+SUPPORTED_LANGUAGES = ("ru", "en")
+DEFAULT_LANGUAGE = os.getenv("YABOOK_LANG", "en").strip().lower()
+if DEFAULT_LANGUAGE not in SUPPORTED_LANGUAGES:
+    DEFAULT_LANGUAGE = "en"
+
+MAX_TASKS = _env_int("YABOOK_MAX_TASKS", 200, 1)
+TASK_DB_PATH = Path(
+    os.getenv("YABOOK_TASK_DB", "data/tasks.sqlite3").strip()
+    or "data/tasks.sqlite3"
+)
+
 MYBOOKS_DIR = Path(os.getenv("YABOOK_DOWNLOAD_DIR", "MyBooks").strip() or "MyBooks")
+FILE_RETENTION_DAYS = _env_int("YABOOK_FILE_RETENTION_DAYS", 0, 0)
 
 MAX_CONCURRENT_DOWNLOADS = _env_int("YABOOK_MAX_CONCURRENT_DOWNLOADS", 3, 1)
 

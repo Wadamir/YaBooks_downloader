@@ -4,7 +4,6 @@
 import argparse
 import asyncio
 import logging
-import os
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Yandex Books downloader")
@@ -62,10 +61,11 @@ async def run() -> int:
     if args.auth:
         try:
             from src.utils.auth import fetch_token_interactive, save_token_to_env
+            from src.config import set_auth_token_env
 
             token = fetch_token_interactive()
             save_token_to_env(token)
-            os.environ["YABOOK_AUTH_TOKEN"] = token
+            set_auth_token_env(token)
             return 0
         except (KeyboardInterrupt, EOFError):
             print("Authorization cancelled")
@@ -82,11 +82,11 @@ async def run() -> int:
     if args.lang:
         set_language(args.lang)
     if args.json_events:
-        os.environ["YABOOK_JSON_EVENTS"] = "1"
+        from src.config import set_json_events_enabled
+        set_json_events_enabled(True)
 
-    include_logs = args.include_logs or os.getenv(
-        "YABOOK_INCLUDE_LOGS", ""
-    ).strip().lower() in {"1", "true", "yes"}
+    from src.config import env_bool
+    include_logs = args.include_logs or env_bool("YABOOK_INCLUDE_LOGS")
 
     if json_events_enabled() and not include_logs:
         root_logger = logging.getLogger()

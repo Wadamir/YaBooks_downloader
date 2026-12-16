@@ -19,9 +19,39 @@ from src.utils.auth import extract_token, save_token_to_env
 from src.auth import get_auth_token_async
 from server import resolve_language, restore_tasks, stop_process
 from src.task_store import TaskStore
+from src.utils.retention import cleanup_expired_files
 
 
 class SecurityFixTests(unittest.TestCase):
+    def test_retention_deletes_only_files_older_than_configured_days(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = Path(directory) / "MyBooks"
+            library.mkdir()
+            old_file = library / "old.epub"
+            recent_file = library / "recent.epub"
+            old_file.write_text("old", encoding="utf-8")
+            recent_file.write_text("recent", encoding="utf-8")
+            now = 2_000_000_000
+            os.utime(old_file, (now - 2 * 86400, now - 2 * 86400))
+            os.utime(recent_file, (now - 3600, now - 3600))
+
+            deleted = cleanup_expired_files(library, 1, now=now)
+
+            self.assertEqual(deleted, 1)
+            self.assertFalse(old_file.exists())
+            self.assertTrue(recent_file.exists())
+
+    def test_retention_zero_disables_deletion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = Path(directory)
+            old_file = library / "old.epub"
+            old_file.write_text("old", encoding="utf-8")
+            now = 2_000_000_000
+            os.utime(old_file, (now - 100 * 86400, now - 100 * 86400))
+
+            self.assertEqual(cleanup_expired_files(library, 0, now=now), 0)
+            self.assertTrue(old_file.exists())
+
     def test_task_store_persists_task_and_events(self):
         async def run():
             with tempfile.TemporaryDirectory() as directory:

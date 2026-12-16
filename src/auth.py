@@ -1,10 +1,14 @@
 """Authentication helpers."""
 import asyncio
-import os
 from typing import Any, Optional
 from rich.console import Console
 
-from src.config import HEADERS, BASE_URL
+from src.config import (
+    BASE_URL,
+    HEADERS,
+    get_auth_token_env,
+    set_auth_token_env,
+)
 from src.i18n import t
 from src.utils.progress import console_output_file
 from src.errors import AuthenticationError
@@ -22,7 +26,7 @@ async def get_auth_token_async() -> str:
 
 def get_configured_auth_token() -> str:
     """Return a token from the environment or current API headers."""
-    env_token = os.getenv("YABOOK_AUTH_TOKEN", "").strip()
+    env_token = get_auth_token_env()
     if env_token:
         return env_token
     return HEADERS.get("auth-token", "").strip()
@@ -54,7 +58,7 @@ def _save_auth_token(token: str) -> None:
     from src.utils.auth import save_token_to_env
 
     save_token_to_env(token)
-    os.environ["YABOOK_AUTH_TOKEN"] = token
+    set_auth_token_env(token)
 
 
 def run_auth_webview() -> Optional[str]:

@@ -4,13 +4,14 @@ import sys
 from datetime import datetime, timezone
 from io import TextIOBase
 from typing import Any, TextIO, cast
+from src.config import env_bool
 
 
 JSON_EVENTS_ENV = "YABOOK_JSON_EVENTS"
 
 
 def json_events_enabled() -> bool:
-    env_enabled = os.getenv(JSON_EVENTS_ENV, "").strip().lower() in {"1", "true", "yes"}
+    env_enabled = env_bool(JSON_EVENTS_ENV)
     return env_enabled or "--json-events" in sys.argv
 
 

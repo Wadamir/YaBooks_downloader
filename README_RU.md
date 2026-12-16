@@ -139,6 +139,11 @@ mounted at `YaBooks_downloader/MyBooks`.
 
 Docker Compose запускает FastAPI по адресу `http://127.0.0.1:8000`. Порт
 хоста можно изменить параметром `YABOOK_API_PORT` в `.env`.
+Чтобы автоматически удалять файлы из `MyBooks`, задайте
+`YABOOK_FILE_RETENTION_DAYS` больше нуля. Удаляются файлы, время изменения
+которых старше указанного числа дней. В CLI очистка выполняется при каждом
+запуске; API очищает при старте и затем раз в сутки. Значение `0` по умолчанию
+отключает удаление.
 Задачи и события прогресса хранятся в постоянном Docker volume
 `yabooks_data` и сохраняются при пересоздании контейнера. Поставленные в
 очередь задачи продолжат выполняться после запуска; прерванные во время
@@ -176,6 +181,7 @@ YABOOK_TITLE_MAX_LENGTH=60
 YABOOK_LANG=en
 YABOOK_JSON_EVENTS=1
 YABOOK_DOWNLOAD_DIR=MyBooks
+YABOOK_FILE_RETENTION_DAYS=0
 YABOOK_HTTP_TIMEOUT=120
 YABOOK_LOG_LEVEL=INFO
 YABOOK_LOG_JSON=1

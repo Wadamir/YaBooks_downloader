@@ -1,11 +1,10 @@
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any
+from src.config import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 
 
-SUPPORTED_LANGUAGES = ("ru", "en")
 _LANGUAGE = "ru"
 
 
@@ -19,7 +18,7 @@ def _current_language() -> str:
         if arg.startswith("--lang="):
             return arg.split("=", 1)[1].strip().lower()
 
-    return os.getenv("YABOOK_LANG", "en").strip().lower()
+    return DEFAULT_LANGUAGE
 
 
 def set_language(language: str) -> str:

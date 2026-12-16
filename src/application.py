@@ -26,6 +26,7 @@ from src.config import (
     MAX_CONCURRENT_DOWNLOADS,
     LOG_LEVEL,
     LOG_JSON,
+    FILE_RETENTION_DAYS,
 )
 from src.auth import get_auth_token
 from src.downloaders.base import YandexBooksDownloader
@@ -35,6 +36,7 @@ from src.downloaders.comics import ComicsDownloader
 from src.utils.progress import emit, json_events_enabled, console_output_file
 from src.utils.utils import SystemExitException
 from src.utils.logger import setup_logger
+from src.utils.retention import cleanup_expired_files
 from src.i18n import t, set_language
 from src.context import DownloadContext, DownloadProgress
 from src.core import DownloadEngine
@@ -220,6 +222,9 @@ class YaBooksApp:
         return True
 
     async def initialize(self):
+        await asyncio.to_thread(
+            cleanup_expired_files, MYBOOKS_DIR, FILE_RETENTION_DAYS
+        )
         token = get_auth_token()
         await self.downloader.initialize(token)
         self.ffmpeg_available = await asyncio.to_thread(self._check_ffmpeg_sync)

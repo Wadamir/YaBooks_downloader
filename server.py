@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import sys
 import uuid
 from contextlib import asynccontextmanager, suppress
@@ -11,17 +10,20 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, field_validator
+from src.config import (
+    DEFAULT_LANGUAGE,
+    FILE_RETENTION_DAYS,
+    MAX_TASKS,
+    MYBOOKS_DIR,
+    TASK_DB_PATH,
+)
 from src.task_store import TaskStore
+from src.utils.retention import cleanup_expired_files
 
 # Storage for tasks and task queue
 tasks_db: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 task_queue: asyncio.Queue[str] = asyncio.Queue()
-TASK_DB_PATH = os.getenv("YABOOK_TASK_DB", "data/tasks.sqlite3")
 task_store = TaskStore(TASK_DB_PATH)
-try:
-    MAX_TASKS = max(1, int(os.getenv("YABOOK_MAX_TASKS", "200")))
-except ValueError:
-    MAX_TASKS = 200
 
 
 async def stop_process(proc: asyncio.subprocess.Process, timeout: float = 5.0) -> None:
@@ -64,9 +66,7 @@ def resolve_language(requested: Optional[str], configured: Optional[str] = None)
     if requested_language in supported:
         return requested_language
 
-    configured_language = (
-        configured if configured is not None else os.getenv("YABOOK_LANG", "")
-    ).strip().lower()
+    configured_language = (configured or DEFAULT_LANGUAGE).strip().lower()
     return configured_language if configured_language in supported else "en"
 
 
@@ -91,6 +91,15 @@ async def restore_tasks(
         registry[task["task_id"]] = task
         if task["status"] == "queued":
             await queue.put(task["task_id"])
+
+
+async def retention_loop() -> None:
+    """Run library cleanup at startup and once per day."""
+    while True:
+        await asyncio.to_thread(
+            cleanup_expired_files, MYBOOKS_DIR, FILE_RETENTION_DAYS
+        )
+        await asyncio.sleep(24 * 60 * 60)
 
 
 async def worker_loop() -> None:
@@ -178,10 +187,14 @@ async def lifespan(app: FastAPI):
     await restore_tasks(task_store, tasks_db, task_queue)
 
     worker = asyncio.create_task(worker_loop())
+    retention_worker = asyncio.create_task(retention_loop())
     yield
     worker.cancel()
+    retention_worker.cancel()
     with suppress(asyncio.CancelledError):
         await worker
+    with suppress(asyncio.CancelledError):
+        await retention_worker
 
 
 app = FastAPI(title="YaBooks Downloader API", lifespan=lifespan)

@@ -143,6 +143,7 @@ YABOOK_DOWNLOAD_RETRY_ATTEMPTS=3
 YABOOK_DOWNLOAD_RETRY_DELAY=2
 YABOOK_TITLE_MAX_LENGTH=60
 YABOOK_DOWNLOAD_DIR=MyBooks
+YABOOK_FILE_RETENTION_DAYS=0
 YABOOK_HTTP_TIMEOUT=120
 YABOOK_LOG_LEVEL=INFO
 YABOOK_LOG_JSON=1
@@ -175,6 +176,10 @@ FFmpeg and ffprobe are installed in the image. Downloads are stored in
 
 Docker Compose starts FastAPI on `http://127.0.0.1:8000` by default. You can
 change the host port with `YABOOK_API_PORT` in `.env`.
+Set `YABOOK_FILE_RETENTION_DAYS` to a positive number to delete files older
+than that many days from `MyBooks`. Cleanup runs on each CLI start, at API
+startup, and daily while the API is running. The default `0` disables
+automatic deletion. File age is based on modification time.
 Task records and progress events are stored in the persistent Docker volume
 `yabooks_data` and survive container recreation. Tasks that were queued are
 reloaded after startup; a task interrupted while running is marked failed and
