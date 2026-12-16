@@ -2,16 +2,17 @@
 
 import asyncio
 import hashlib
-import sqlite3
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
+
+from src.db.database import Database
 
 
 class LibraryRegistry:
     def __init__(self, database_path: str | Path):
-        self.database_path = Path(database_path)
+        self.database = Database(database_path)
+        self.database_path = self.database.path
         self._lock = asyncio.Lock()
 
     async def _run(self, operation, *args):
@@ -29,71 +30,12 @@ class LibraryRegistry:
     async def initialize(self) -> None:
         await self._run(self._initialize_sync)
 
-    @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.database_path, timeout=5)
-        try:
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
-
     def _initialize_sync(self) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                """CREATE TABLE IF NOT EXISTS library_items (
-                    object_id TEXT PRIMARY KEY,
-                    storage_backend TEXT NOT NULL,
-                    object_key TEXT,
-                    file_path TEXT,
-                    title TEXT NOT NULL,
-                    author TEXT,
-                    resource_uuid TEXT,
-                    content_type TEXT,
-                    format TEXT,
-                    size_bytes INTEGER NOT NULL,
-                    uploaded_at TEXT NOT NULL
-                )"""
-            )
-            connection.execute(
-                """CREATE UNIQUE INDEX IF NOT EXISTS library_s3_key
-                   ON library_items(storage_backend, object_key)
-                   WHERE object_key IS NOT NULL"""
-            )
-            connection.execute(
-                """CREATE UNIQUE INDEX IF NOT EXISTS library_local_path
-                   ON library_items(storage_backend, file_path)
-                   WHERE file_path IS NOT NULL"""
-            )
-
-            # Migrate catalog entries created by the earlier S3-only implementation.
-            legacy = connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='s3_library'"
-            ).fetchone()
-            if legacy:
-                columns = {
-                    row[1]
-                    for row in connection.execute("PRAGMA table_info(s3_library)")
-                }
-                if "format" not in columns:
-                    connection.execute("ALTER TABLE s3_library ADD COLUMN format TEXT")
-                connection.execute(
-                    """INSERT OR IGNORE INTO library_items (
-                           object_id, storage_backend, object_key, file_path, title,
-                           author, resource_uuid, content_type, format, size_bytes,
-                           uploaded_at
-                       ) SELECT object_id, 's3', object_key, NULL, title, author,
-                                resource_uuid, content_type, format, size_bytes,
-                                uploaded_at FROM s3_library"""
-                )
+        self.database.initialize_sync()
 
     def register_sync(self, item: dict[str, Any]) -> None:
         self._initialize_sync()
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             connection.execute(
                 """INSERT INTO library_items (
                        object_id, storage_backend, object_key, file_path, title,
@@ -129,7 +71,7 @@ class LibraryRegistry:
         return await self._run(self._list_items_sync, limit, offset)
 
     def _list_items_sync(self, limit: int, offset: int) -> dict[str, Any]:
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             total = connection.execute(
                 "SELECT COUNT(*) FROM library_items"
             ).fetchone()[0]
@@ -147,7 +89,7 @@ class LibraryRegistry:
         return await self._run(self._get_item_sync, object_id)
 
     def _get_item_sync(self, object_id: str) -> dict[str, Any] | None:
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             row = connection.execute(
                 """SELECT object_id, storage_backend, object_key, file_path,
                           title, author, resource_uuid, content_type, format,
@@ -169,7 +111,7 @@ class LibraryRegistry:
             }:
                 continue
             resolved_path = path.resolve()
-            with self._connect() as connection:
+            with self.database.connect() as connection:
                 exists = connection.execute(
                     """SELECT 1 FROM library_items
                        WHERE storage_backend='local' AND file_path=?""",
@@ -198,7 +140,7 @@ class LibraryRegistry:
         await self._run(self._prune_missing_local_files_sync)
 
     def _prune_missing_local_files_sync(self) -> None:
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             rows = connection.execute(
                 "SELECT object_id, file_path FROM library_items "
                 "WHERE storage_backend='local'"

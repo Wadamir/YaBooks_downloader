@@ -565,10 +565,13 @@ class SecurityFixTests(unittest.TestCase):
                 with mock.patch("src.application.MYBOOKS_DIR", Path(directory)):
                     app = YaBooksApp()
                     app.download_resource = download_resource
-                    succeeded, failed = await app._download_batch(items, "book", "books")
+                    app.collections.download_resource = download_resource
+                    succeeded, failed = await app.collections.download_batch(
+                        items, "book", "books"
+                    )
                     self.assertEqual(succeeded, 2)
                     self.assertEqual(failed, ["Two"])
-                    self.assertTrue(app.batch_failed)
+                    self.assertTrue(app.collections.batch_failed)
 
         asyncio.run(run())
 

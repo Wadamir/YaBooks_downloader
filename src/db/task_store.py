@@ -2,14 +2,16 @@
 
 import asyncio
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
+
+from src.db.database import Database
 
 
 class TaskStore:
     def __init__(self, path: str | Path):
-        self.path = Path(path)
+        self.database = Database(path)
+        self.path = self.database.path
         self._lock = asyncio.Lock()
 
     async def _run(self, operation, *args):
@@ -28,31 +30,13 @@ class TaskStore:
         await self._run(self._initialize_sync)
 
     def _initialize_sync(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.path, timeout=5) as connection:
-            connection.execute("PRAGMA journal_mode=WAL")
-            connection.execute("PRAGMA foreign_keys=ON")
-            connection.execute(
-                """CREATE TABLE IF NOT EXISTS tasks (
-                    task_id TEXT PRIMARY KEY,
-                    status TEXT NOT NULL,
-                    payload TEXT NOT NULL
-                )"""
-            )
-            connection.execute(
-                """CREATE TABLE IF NOT EXISTS task_events (
-                    task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
-                    sequence INTEGER NOT NULL,
-                    payload TEXT NOT NULL,
-                    PRIMARY KEY (task_id, sequence)
-                )"""
-            )
+        self.database.initialize_sync()
 
     async def load_tasks(self) -> list[dict[str, Any]]:
         return await self._run(self._load_tasks_sync)
 
     def _load_tasks_sync(self) -> list[dict[str, Any]]:
-        with sqlite3.connect(self.path, timeout=5) as connection:
+        with self.database.connect() as connection:
             rows = connection.execute(
                 "SELECT task_id, status, payload FROM tasks ORDER BY rowid"
             ).fetchall()
@@ -79,7 +63,7 @@ class TaskStore:
         await self._run(self._save_task_sync, task_id, status, serialized)
 
     def _save_task_sync(self, task_id: str, status: str, payload: str) -> None:
-        with sqlite3.connect(self.path, timeout=5) as connection:
+        with self.database.connect() as connection:
             connection.execute(
                 """INSERT INTO tasks(task_id, status, payload) VALUES (?, ?, ?)
                    ON CONFLICT(task_id) DO UPDATE SET
@@ -96,8 +80,7 @@ class TaskStore:
         await self._run(self._add_event_sync, task_id, serialized)
 
     def _add_event_sync(self, task_id: str, serialized_event: str) -> None:
-        with sqlite3.connect(self.path, timeout=5) as connection:
-            connection.execute("PRAGMA foreign_keys=ON")
+        with self.database.connect() as connection:
             connection.execute(
                 """INSERT INTO task_events(task_id, sequence, payload)
                    VALUES (?, (SELECT COALESCE(MAX(sequence) + 1, 0)
@@ -109,6 +92,5 @@ class TaskStore:
         await self._run(self._delete_task_sync, task_id)
 
     def _delete_task_sync(self, task_id: str) -> None:
-        with sqlite3.connect(self.path, timeout=5) as connection:
-            connection.execute("PRAGMA foreign_keys=ON")
+        with self.database.connect() as connection:
             connection.execute("DELETE FROM tasks WHERE task_id = ?", (task_id,))
