@@ -153,6 +153,7 @@ YABOOK_AUDIO_CHUNK_SIZE=10485760
 YABOOK_MAX_HTTP_CONNECTIONS=10
 YABOOK_MAX_KEEPALIVE_CONNECTIONS=5
 YABOOK_MAX_TASKS=200
+YABOOK_TASK_DB=/app/data/tasks.sqlite3
 YABOOK_UID=1000
 YABOOK_GID=1000
 ```
@@ -174,6 +175,12 @@ FFmpeg and ffprobe are installed in the image. Downloads are stored in
 
 Docker Compose starts FastAPI on `http://127.0.0.1:8000` by default. You can
 change the host port with `YABOOK_API_PORT` in `.env`.
+Task records and progress events are stored in the persistent Docker volume
+`yabooks_data` and survive container recreation. Tasks that were queued are
+reloaded after startup; a task interrupted while running is marked failed and
+must be submitted again. `docker compose down -v` removes this task history.
+The API accepts `ru` and `en` for `lang`; unsupported values fall back to a
+valid `YABOOK_LANG`, or `en` if that setting is also unsupported.
 
 Create a download task:
 

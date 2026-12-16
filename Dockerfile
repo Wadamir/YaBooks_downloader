@@ -16,7 +16,7 @@ RUN python -m pip install --upgrade --no-cache-dir pip \
 
 COPY --chown=app:app main.py server.py ./
 COPY --chown=app:app src ./src
-RUN mkdir -p /app/MyBooks && chown app:app /app/MyBooks
+RUN mkdir -p /app/MyBooks /app/data && chown app:app /app/MyBooks /app/data
 
 ENV YABOOK_JSON_EVENTS=1
 ENV PYTHONUNBUFFERED=1

@@ -28,5 +28,10 @@ services:
       YABOOK_MAX_HTTP_CONNECTIONS: ${YABOOK_MAX_HTTP_CONNECTIONS:-10}
       YABOOK_MAX_KEEPALIVE_CONNECTIONS: ${YABOOK_MAX_KEEPALIVE_CONNECTIONS:-5}
       YABOOK_MAX_TASKS: ${YABOOK_MAX_TASKS:-200}
+      YABOOK_TASK_DB: ${YABOOK_TASK_DB:-/app/data/tasks.sqlite3}
     volumes:
       - ./MyBooks:/app/MyBooks
+      - yabooks_data:/app/data
+
+volumes:
+  yabooks_data:

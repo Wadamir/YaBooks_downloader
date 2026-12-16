@@ -208,6 +208,7 @@ __marimo__/
 
 # Downloaded books
 MyBooks/
+data/
 
 # Saved token
 token.txt

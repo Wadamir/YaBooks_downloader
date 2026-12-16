@@ -139,6 +139,14 @@ mounted at `YaBooks_downloader/MyBooks`.
 
 Docker Compose запускает FastAPI по адресу `http://127.0.0.1:8000`. Порт
 хоста можно изменить параметром `YABOOK_API_PORT` в `.env`.
+Задачи и события прогресса хранятся в постоянном Docker volume
+`yabooks_data` и сохраняются при пересоздании контейнера. Поставленные в
+очередь задачи продолжат выполняться после запуска; прерванные во время
+загрузки будут отмечены как failed — их нужно отправить повторно. Команда
+`docker compose down -v` удаляет эту историю.
+
+Для `lang` поддерживаются `ru` и `en`. При неподдерживаемом значении API
+использует допустимое значение `YABOOK_LANG`, а если оно тоже неверно — `en`.
 
 Создать задачу загрузки:
 
@@ -178,6 +186,7 @@ YABOOK_AUDIO_CHUNK_SIZE=10485760
 YABOOK_MAX_HTTP_CONNECTIONS=10
 YABOOK_MAX_KEEPALIVE_CONNECTIONS=5
 YABOOK_MAX_TASKS=200
+YABOOK_TASK_DB=/app/data/tasks.sqlite3
 YABOOK_UID=1000
 YABOOK_GID=1000
 ```

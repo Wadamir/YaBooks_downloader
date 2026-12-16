@@ -3,6 +3,7 @@ import os
 import tempfile
 import zipfile
 import unittest
+from collections import OrderedDict
 from unittest import mock
 from pathlib import Path
 
@@ -16,10 +17,69 @@ from src.application import YaBooksApp
 from src.utils.utils import format_series_position, sanitize_filename
 from src.utils.auth import extract_token, save_token_to_env
 from src.auth import get_auth_token_async
-from server import stop_process
+from server import resolve_language, restore_tasks, stop_process
+from src.task_store import TaskStore
 
 
 class SecurityFixTests(unittest.TestCase):
+    def test_task_store_persists_task_and_events(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                database = Path(directory) / "state" / "tasks.sqlite3"
+                store = TaskStore(database)
+                await store.initialize()
+                task = {
+                    "task_id": "task-1",
+                    "url": "https://books.yandex.ru/books/UUID",
+                    "lang": "en",
+                    "status": "queued",
+                    "events": [],
+                    "result": None,
+                    "error": None,
+                }
+                await store.save_task(task)
+                event = {"event": "progress", "stage": "reading_info"}
+                await store.add_event(task["task_id"], event)
+                restored = await TaskStore(database).load_tasks()
+                self.assertEqual(len(restored), 1)
+                self.assertEqual(restored[0]["status"], "queued")
+                self.assertEqual(restored[0]["events"], [event])
+
+        asyncio.run(run())
+
+    def test_startup_requeues_queued_and_marks_running_as_interrupted(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                store = TaskStore(Path(directory) / "tasks.sqlite3")
+                await store.initialize()
+                for task_id, status in (("queued", "queued"), ("running", "running")):
+                    await store.save_task({
+                        "task_id": task_id,
+                        "url": "https://books.yandex.ru/books/UUID",
+                        "lang": "en",
+                        "status": status,
+                        "events": [],
+                        "result": None,
+                        "error": None,
+                    })
+
+                restored = OrderedDict()
+                queue = asyncio.Queue()
+                await restore_tasks(store, restored, queue)
+
+                self.assertEqual(await queue.get(), "queued")
+                self.assertEqual(restored["queued"]["status"], "queued")
+                self.assertEqual(restored["running"]["status"], "failed")
+                self.assertEqual(restored["running"]["events"][0]["error_code"], "interrupted")
+
+        asyncio.run(run())
+
+    def test_language_falls_back_to_supported_config_or_english(self):
+        self.assertEqual(resolve_language("ru", "en"), "ru")
+        self.assertEqual(resolve_language("invalid", "ru"), "ru")
+        self.assertEqual(resolve_language("invalid", "unsupported"), "en")
+        self.assertEqual(resolve_language(None, "EN"), "en")
+
     def test_async_auth_lookup_ignores_legacy_token_file_and_never_prompts(self):
         async def run():
             with tempfile.TemporaryDirectory() as directory:

@@ -11,10 +11,13 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, field_validator
+from src.task_store import TaskStore
 
 # Storage for tasks and task queue
 tasks_db: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 task_queue: asyncio.Queue[str] = asyncio.Queue()
+TASK_DB_PATH = os.getenv("YABOOK_TASK_DB", "data/tasks.sqlite3")
+task_store = TaskStore(TASK_DB_PATH)
 try:
     MAX_TASKS = max(1, int(os.getenv("YABOOK_MAX_TASKS", "200")))
 except ValueError:
@@ -54,6 +57,42 @@ class TaskCreateRequest(BaseModel):
         return url.strip()
 
 
+def resolve_language(requested: Optional[str], configured: Optional[str] = None) -> str:
+    """Use a supported requested language, then configured language, then English."""
+    supported = {"ru", "en"}
+    requested_language = requested.strip().lower() if requested else ""
+    if requested_language in supported:
+        return requested_language
+
+    configured_language = (
+        configured if configured is not None else os.getenv("YABOOK_LANG", "")
+    ).strip().lower()
+    return configured_language if configured_language in supported else "en"
+
+
+async def restore_tasks(
+    store: TaskStore,
+    registry: OrderedDict[str, Dict[str, Any]],
+    queue: asyncio.Queue[str],
+) -> None:
+    """Restore task history and requeue work that had not started yet."""
+    for task in await store.load_tasks():
+        if task["status"] == "running":
+            task["status"] = "failed"
+            task["error"] = "Task was interrupted by an API server restart"
+            interrupted_event = {
+                "event": "failed",
+                "error_code": "interrupted",
+                "error": task["error"],
+            }
+            task["events"].append(interrupted_event)
+            await store.add_event(task["task_id"], interrupted_event)
+            await store.save_task(task)
+        registry[task["task_id"]] = task
+        if task["status"] == "queued":
+            await queue.put(task["task_id"])
+
+
 async def worker_loop() -> None:
     """Background worker that sequentially processes the task queue."""
     while True:
@@ -79,6 +118,7 @@ async def worker_loop() -> None:
         proc = None
         stderr_task = None
         try:
+            await task_store.save_task(task)
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
@@ -98,6 +138,7 @@ async def worker_loop() -> None:
                 try:
                     event_data = json.loads(decoded)
                     task["events"].append(event_data)
+                    await task_store.add_event(task_id, event_data)
                     if event_data.get("event") == "completed":
                         task["result"] = event_data
                     elif event_data.get("event") == "failed":
@@ -125,11 +166,17 @@ async def worker_loop() -> None:
             task["status"] = "failed"
             task["error"] = str(exc)
         finally:
-            task_queue.task_done()
+            try:
+                await task_store.save_task(task)
+            finally:
+                task_queue.task_done()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await task_store.initialize()
+    await restore_tasks(task_store, tasks_db, task_queue)
+
     worker = asyncio.create_task(worker_loop())
     yield
     worker.cancel()
@@ -146,6 +193,7 @@ async def create_task(req: TaskCreateRequest) -> Dict[str, Any]:
         for old_task_id, old_task in list(tasks_db.items()):
             if old_task["status"] in ("completed", "failed"):
                 del tasks_db[old_task_id]
+                await task_store.delete_task(old_task_id)
                 break
         else:
             raise HTTPException(status_code=429, detail="Too many tasks in memory")
@@ -156,12 +204,13 @@ async def create_task(req: TaskCreateRequest) -> Dict[str, Any]:
         "url": req.url,
         "min_bitrate": req.min_bitrate,
         "max_bitrate": req.max_bitrate,
-        "lang": req.lang or os.getenv("YABOOK_LANG", "ru"),
+        "lang": resolve_language(req.lang),
         "status": "queued",
         "events": [],
         "result": None,
         "error": None,
     }
+    await task_store.save_task(tasks_db[task_id])
     await task_queue.put(task_id)
     return {"task_id": task_id, "status": "queued"}
 
