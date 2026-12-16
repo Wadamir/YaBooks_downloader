@@ -27,7 +27,7 @@
   "excluded_audio": "Аудио",
   "auth": {
     "token_missing": "Токен не найден. Необходима авторизация...",
-    "token_saved": "Токен сохранен в token.txt",
+    "token_saved": "Токен сохранён в .env",
     "token_failed": "Не удалось получить токен автоматически",
     "enter_token": "Введите auth-token вручную:",
     "webview_title": "Вход в аккаунт для получения токена",

@@ -1,6 +1,6 @@
 """Authentication helpers."""
+import asyncio
 import os
-from pathlib import Path
 from typing import Any, Optional
 from rich.console import Console
 
@@ -13,46 +13,48 @@ console = Console(file=console_output_file())
 
 
 async def get_auth_token_async() -> str:
-    """Get or refresh the authentication token on the main event-loop thread."""
-    return get_auth_token()
+    """Read an already configured token without interactive authentication."""
+    token = await asyncio.to_thread(get_configured_auth_token)
+    if not token:
+        raise AuthenticationError("No authentication token is configured")
+    return token
+
+
+def get_configured_auth_token() -> str:
+    """Return a token from the environment or current API headers."""
+    env_token = os.getenv("YABOOK_AUTH_TOKEN", "").strip()
+    if env_token:
+        return env_token
+    return HEADERS.get("auth-token", "").strip()
 
 
 def get_auth_token() -> str:
     """Get the authentication token."""
-    env_token = os.getenv("YABOOK_AUTH_TOKEN", "").strip()
-    if env_token:
-        return env_token
+    token = get_configured_auth_token()
+    if token:
+        return token
 
-    project_dir = Path(__file__).resolve().parent.parent
-    token_candidates = (
-        Path.cwd() / "token.txt",
-        project_dir / "token.txt",
-    )
-    token_file = next((path for path in token_candidates if path.is_file()), project_dir / "token.txt")
-
-    for candidate in token_candidates:
-        if candidate.is_file():
-            token = candidate.read_text(encoding="utf-8").strip()
-            if token:
-                return token
-    
-    if HEADERS.get('auth-token'):
-        return HEADERS['auth-token']
-    
     console.print(f"[yellow]{t('auth.token_missing')}[/yellow]")
     auth_token = run_auth_webview()
     
     if auth_token:
-        token_file.write_text(auth_token, encoding="utf-8")
+        _save_auth_token(auth_token)
         console.print(f"[green]{t('auth.token_saved')}[/green]")
     else:
         console.print(f"[red]{t('auth.token_failed')}[/red]")
         console.print(f"[yellow]{t('auth.enter_token')}[/yellow]")
         auth_token = input("> ").strip()
         if auth_token:
-            token_file.write_text(auth_token, encoding="utf-8")
+            _save_auth_token(auth_token)
     
     return auth_token
+
+
+def _save_auth_token(token: str) -> None:
+    from src.utils.auth import save_token_to_env
+
+    save_token_to_env(token)
+    os.environ["YABOOK_AUTH_TOKEN"] = token
 
 
 def run_auth_webview() -> Optional[str]:

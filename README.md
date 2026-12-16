@@ -15,7 +15,11 @@ make up
 ```
 
 `make setup` creates a local `.venv` and installs dependencies.
-`make auth` opens Yandex OAuth and saves the token to `.env`.
+`make auth` opens Yandex OAuth and saves the token as `YABOOK_AUTH_TOKEN` in
+the project `.env` file. The file is created with owner-only permissions
+(`0600`) and is excluded from Git and the Docker build context. You can also
+set `YABOOK_AUTH_TOKEN` in your environment when running the application.
+Tokens are no longer read from `token.txt`; delete any old copy you created.
 `make up` builds the Docker image and starts the API service.
 
 Download a resource through the one-off CLI container:

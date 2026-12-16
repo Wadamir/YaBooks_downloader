@@ -1,4 +1,5 @@
 import asyncio
+import os
 import tempfile
 import zipfile
 import unittest
@@ -10,14 +11,45 @@ from pydantic import ValidationError
 
 from src.api import YandexBooksApi
 from src.downloaders.base import YandexBooksDownloader
-from src.errors import DownloadError
+from src.errors import AuthenticationError, DownloadError
 from src.application import YaBooksApp
 from src.utils.utils import format_series_position, sanitize_filename
 from src.utils.auth import extract_token, save_token_to_env
+from src.auth import get_auth_token_async
 from server import stop_process
 
 
 class SecurityFixTests(unittest.TestCase):
+    def test_async_auth_lookup_ignores_legacy_token_file_and_never_prompts(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "token.txt").write_text("legacy-secret", encoding="utf-8")
+                with (
+                    mock.patch.dict(os.environ, {"YABOOK_AUTH_TOKEN": ""}),
+                    mock.patch("pathlib.Path.cwd", return_value=Path(directory)),
+                    mock.patch.dict("src.auth.HEADERS", {"auth-token": ""}),
+                    mock.patch("src.auth.run_auth_webview") as webview,
+                    mock.patch("builtins.input") as input_prompt,
+                ):
+                    with self.assertRaises(AuthenticationError):
+                        await get_auth_token_async()
+                    webview.assert_not_called()
+                    input_prompt.assert_not_called()
+
+        asyncio.run(run())
+
+    def test_async_auth_lookup_reads_configured_environment_token(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                with (
+                    mock.patch.dict(os.environ, {"YABOOK_AUTH_TOKEN": "configured-token"}),
+                    mock.patch("pathlib.Path.cwd", return_value=Path(directory)),
+                    mock.patch.dict("src.auth.HEADERS", {"auth-token": ""}),
+                ):
+                    self.assertEqual(await get_auth_token_async(), "configured-token")
+
+        asyncio.run(run())
+
     def test_stop_process_terminates_and_reaps_child(self):
         async def run():
             process = await asyncio.create_subprocess_exec(

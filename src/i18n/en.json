@@ -27,7 +27,7 @@
   "excluded_audio": "Audio",
   "auth": {
     "token_missing": "Token not found. Authorization required...",
-    "token_saved": "Token saved to token.txt",
+    "token_saved": "Token saved to .env",
     "token_failed": "Could not obtain the token automatically",
     "enter_token": "Enter auth-token manually:",
     "webview_title": "Sign in to your account to obtain a token",
