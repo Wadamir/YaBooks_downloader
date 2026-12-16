@@ -4,7 +4,7 @@ import hashlib
 import mimetypes
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from src.config import (
     MYBOOKS_DIR,
@@ -15,10 +15,87 @@ from src.config import (
     S3_PREFIX,
     S3_REGION,
     S3_SECRET_KEY,
+    STORAGE_BACKEND,
     TASK_DB_PATH,
     validate_storage_config,
 )
 from src.db.library_registry import LibraryRegistry
+
+
+class StorageBackend(Protocol):
+    name: str
+    has_upload_stage: bool
+    uses_local_download_route: bool
+    removes_local_file_after_store: bool
+    url_expires_in: int | None
+
+    def store_completed_file(
+        self,
+        file_path: Path,
+        *,
+        title: str,
+        author: str | None,
+        resource_uuid: str,
+        content_type: str,
+    ) -> dict[str, Any]: ...
+
+    def create_download_url(
+        self, item: dict[str, Any], *, local_download_url: str | None = None
+    ) -> str: ...
+
+    def local_file_path(self, item: dict[str, Any]) -> Path | None: ...
+
+
+class LocalStorageBackend:
+    name = "local"
+    has_upload_stage = False
+    uses_local_download_route = True
+    removes_local_file_after_store = False
+    url_expires_in = None
+
+    def store_completed_file(self, file_path: Path, **metadata: Any) -> dict[str, Any]:
+        return register_local_file(file_path, **metadata)
+
+    def create_download_url(
+        self, item: dict[str, Any], *, local_download_url: str | None = None
+    ) -> str:
+        if not local_download_url:
+            raise ValueError("A local API download URL is required")
+        return local_download_url
+
+    def local_file_path(self, item: dict[str, Any]) -> Path | None:
+        if item.get("storage_backend") != self.name or not item.get("file_path"):
+            return None
+        return Path(item["file_path"])
+
+
+class S3StorageBackend:
+    name = "s3"
+    has_upload_stage = True
+    uses_local_download_route = False
+    removes_local_file_after_store = True
+    url_expires_in = S3_PRESIGNED_URL_TTL
+
+    def store_completed_file(self, file_path: Path, **metadata: Any) -> dict[str, Any]:
+        return upload_completed_file(file_path, **metadata)
+
+    def create_download_url(
+        self, item: dict[str, Any], *, local_download_url: str | None = None
+    ) -> str:
+        return create_s3_download_url(item["object_key"])
+
+    def local_file_path(self, item: dict[str, Any]) -> Path | None:
+        return None
+
+
+def create_storage_backend(name: str | None = None) -> StorageBackend:
+    """Return the configured storage provider or a provider for a catalog item."""
+    selected = (name or STORAGE_BACKEND).strip().lower()
+    if selected == "local":
+        return LocalStorageBackend()
+    if selected == "s3":
+        return S3StorageBackend()
+    raise ValueError(f"Unsupported storage backend: {selected}")
 
 
 def create_s3_client() -> Any:
@@ -131,7 +208,7 @@ def register_local_file(
     return item
 
 
-def create_download_url(object_key: str) -> str:
+def create_s3_download_url(object_key: str) -> str:
     """Sign a fresh GET URL locally for a registered S3 object."""
     validate_storage_config()
     return create_s3_client().generate_presigned_url(

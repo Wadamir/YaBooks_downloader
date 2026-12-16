@@ -165,10 +165,10 @@ class SecurityFixTests(unittest.TestCase):
             request.app.state = SimpleNamespace(library_registry=registry)
             with (
                 mock.patch(
-                    "src.http_api.routes.library.create_download_url",
+                    "src.storage.backends.create_s3_download_url",
                     side_effect=["https://s3.test/fresh-1", "https://s3.test/fresh-2"],
                 ) as signer,
-                mock.patch("src.http_api.routes.library.S3_PRESIGNED_URL_TTL", 3600),
+                mock.patch("src.storage.backends.S3_PRESIGNED_URL_TTL", 3600),
             ):
                 first = await get_library_download_link("object-1", request)
                 second = await get_library_download_link("object-1", request)

@@ -11,8 +11,7 @@ from src.errors import (
     YabooksError,
 )
 from src.stages import DownloadStage
-from src.config import STORAGE_BACKEND
-from src.storage.backends import register_local_file, upload_completed_file
+from src.storage.backends import StorageBackend, create_storage_backend
 
 DownloadOperation = Callable[[DownloadContext], Awaitable[bool]]
 
@@ -24,10 +23,12 @@ class DownloadEngine:
         max_concurrent_downloads: int,
         retry_attempts: int,
         retry_delay: float,
+        storage_backend: StorageBackend | None = None,
     ):
         self.semaphore = asyncio.Semaphore(max_concurrent_downloads)
         self.retry_attempts = retry_attempts
         self.retry_delay = retry_delay
+        self.storage_backend = storage_backend or create_storage_backend()
 
     async def download(
         self,
@@ -62,27 +63,19 @@ class DownloadEngine:
                                 for author in context.metadata.get("authors", [])
                                 if author
                             ) or None
-                            if STORAGE_BACKEND == "s3":
+                            if self.storage_backend.has_upload_stage:
                                 context.on_progress(DownloadStage.UPLOADING)
-                                storage_info = await asyncio.to_thread(
-                                    upload_completed_file,
-                                    output_path,
-                                    title=title,
-                                    author=author,
-                                    resource_uuid=context.uuid,
-                                    content_type=context.content_type,
-                                )
+                            storage_info = await asyncio.to_thread(
+                                self.storage_backend.store_completed_file,
+                                output_path,
+                                title=title,
+                                author=author,
+                                resource_uuid=context.uuid,
+                                content_type=context.content_type,
+                            )
+                            if self.storage_backend.removes_local_file_after_store:
                                 await asyncio.to_thread(
                                     output_path.unlink, missing_ok=True
-                                )
-                            else:
-                                storage_info = await asyncio.to_thread(
-                                    register_local_file,
-                                    output_path,
-                                    title=title,
-                                    author=author,
-                                    resource_uuid=context.uuid,
-                                    content_type=context.content_type,
                                 )
                             context.on_progress(
                                 DownloadStage.FINISHED,

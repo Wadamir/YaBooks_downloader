@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
 """Downloader for Yandex Books."""
 import asyncio
-import json
 import logging
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional, List, Tuple
+from typing import Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from rich.console import Console
-from rich.prompt import Prompt
-from rich.table import Table
 
 from src.config import (
     BASE_URL,
     URLS,
-    TITLE_MAX_LENGTH,
     MYBOOKS_DIR,
     DOWNLOAD_RETRY_ATTEMPTS,
     DOWNLOAD_RETRY_DELAY,
@@ -35,14 +31,17 @@ from src.downloaders.base import YandexBooksDownloader
 from src.downloaders.books import BooksDownloader
 from src.downloaders.audiobooks import AudiobooksDownloader
 from src.downloaders.comics import ComicsDownloader
-from src.utils.progress import emit, json_events_enabled, console_output_file
+from src.utils.progress import json_events_enabled, console_output_file
 from src.utils.utils import SystemExitException
 from src.utils.logger import setup_logger
 from src.utils.retention import cleanup_expired_files
 from src.db.library_registry import LibraryRegistry
-from src.i18n import t, set_language
-from src.context import DownloadContext, DownloadProgress
+from src.i18n import t
+from src.context import DownloadContext
 from src.pipeline.engine import DownloadEngine
+from src.cli.collections import CollectionWorkflow
+from src.cli.metadata import print_metadata
+from src.cli.progress import ProgressReporter
 from src.errors import (
     DownloadError,
     FFmpegNotAvailableError,
@@ -50,28 +49,12 @@ from src.errors import (
     ResourceUnavailableError,
     YabooksError,
 )
-from src.stages import DownloadStage
 
 console = Console(
     file=console_output_file()
 )
 
 
-TYPE_NAMES_ICON = {
-    "book": f"📚 EPUB ({t('book')})",
-    "audiobook": f"🎧 {t('audiobook')}",
-    "comicbook": f"🎨 {t('comic')}",
-}
-CONTENT_TYPE_LABELS = {
-    "book": t("book"),
-    "audiobook": t("audiobook"),
-    "comicbook": t("comic"),
-}
-CONTENT_TYPE_PLURAL = {
-    "book": t("book_plural"),
-    "audiobook": t("audiobook_plural"),
-    "comicbook": t("comic_plural"),
-}
 DOWNLOAD_TYPE_NAMES = {
     "audiobook": t("audiobook_plural"),
     "book": t("book_plural"),
@@ -84,17 +67,6 @@ RESOURCE_TYPE_NAMES = {
     "series": t("series").lower(),
     "authors": t("authors").lower(),
 }
-
-
-def pad_title(title: str) -> str:
-    if len(title) > TITLE_MAX_LENGTH:
-        title = title[:TITLE_MAX_LENGTH-3] + "..."
-    return title.ljust(TITLE_MAX_LENGTH)
-
-
-def pad_number(num: int, total: int) -> str:
-    width = len(str(total))
-    return f"{num:0{width}d}"
 
 
 class YaBooksApp:
@@ -111,67 +83,14 @@ class YaBooksApp:
         )
         self.bitrate_set = False
         self.ffmpeg_available = False
-        self.batch_failed = False
-
-    def progress_callback(
-        self,
-        stage: DownloadStage,
-        data: DownloadProgress,
-        context: DownloadContext | None = None,
-    ) -> None:
-        if stage == DownloadStage.FETCHING_INFO:
-            if context is not None and context.fetching_info_emitted:
-                return
-            if context is not None:
-                context.fetching_info_emitted = True
-            emit("progress", stage="reading_info")
-        elif stage == DownloadStage.INFO_READY:
-            if context is not None and context.metadata_emitted:
-                return
-            if context is not None:
-                context.metadata_emitted = True
-            emit(
-                "metadata",
-                title=data.get("title"),
-                author=data.get("author"),
-                description=data.get("description"),
-                cover_url=data.get("cover_url"),
-                series=data.get("series"),
-                publisher=data.get("publisher"),
-                isbn=data.get("isbn"),
-                genres=data.get("genres"),
-                year=data.get("year"),
-                narrator=data.get("narrator"),
-            )
-        elif stage == DownloadStage.DOWNLOADING:
-            if context is not None and context.content_type == "audiobook":
-                emit("progress", stage="downloading_chapters", **data)
-            else:
-                emit("progress", stage="downloading", **data)
-        elif stage == DownloadStage.MERGING:
-            if context is not None and context.content_type == "audiobook":
-                emit("progress", stage="merging_audiobook")
-            else:
-                emit("progress", stage="merging")
-        elif stage == DownloadStage.UPLOADING:
-            emit("storage_uploading", storage_backend="s3")
-        elif stage == DownloadStage.FINISHED:
-            emit(
-                "completed",
-                file_path=data.get("file_path"),
-                size_bytes=data.get("size_bytes"),
-                storage_backend=data.get("storage_backend", "local"),
-                object_id=data.get("object_id"),
-                object_key=data.get("object_key"),
-                download_url=data.get("download_url"),
-                url_expires_in=data.get("url_expires_in"),
-                title=data.get("title"),
-                author=data.get("author"),
-            )
+        self.progress_reporter = ProgressReporter()
+        self.collections = CollectionWorkflow(
+            self.downloader, self.download_resource, self.ensure_audio_ready
+        )
 
     @staticmethod
-    def _candidate_ffmpeg_dirs() -> List[Path]:
-        dirs: List[Path] = []
+    def _candidate_ffmpeg_dirs() -> list[Path]:
+        dirs: list[Path] = []
         local_appdata = os.environ.get("LOCALAPPDATA")
         program_data = os.environ.get("PROGRAMDATA")
         user_profile = os.environ.get("USERPROFILE")
@@ -250,47 +169,6 @@ class YaBooksApp:
         await self.downloader.close()
 
     @staticmethod
-    def print_metadata(metadata: dict, output_format: str) -> None:
-        if json_events_enabled():
-            authors = metadata.get("authors") or []
-            narrators = metadata.get("narrators") or []
-            publishers = metadata.get("publishers") or []
-            series_list = metadata.get("series_list") or []
-            year = metadata.get("original_year")
-            if year is None:
-                publication_date = metadata.get("publication_date")
-                if isinstance(publication_date, (int, float)):
-                    year = str(int(publication_date))
-                elif isinstance(publication_date, str):
-                    year = publication_date[:4] or None
-
-            emit(
-                "metadata",
-                title=metadata.get("title"),
-                author=", ".join(str(author) for author in authors),
-                description=metadata.get("annotation"),
-                cover_url=metadata.get("cover_url"),
-                series=series_list[0].get("title") if series_list else None,
-                publisher=publishers[0] if publishers else None,
-                isbn=metadata.get("isbn"),
-                genres=metadata.get("genres"),
-                year=str(year) if year is not None else None,
-                narrator=", ".join(str(narrator) for narrator in narrators),
-            )
-            return
-
-        if output_format == "json":
-            sys.stdout.write(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
-            sys.stdout.flush()
-            return
-
-        for key, value in metadata.items():
-            if isinstance(value, (dict, list)):
-                value = json.dumps(value, ensure_ascii=False)
-            sys.stdout.write(f"{key}: {value if value is not None else ''}\n")
-        sys.stdout.flush()
-
-    @staticmethod
     def _extract_uuid_from_slug(raw_id: str) -> str:
         if '-' in raw_id:
             candidate = raw_id.rsplit('-', 1)[-1]
@@ -367,7 +245,7 @@ class YaBooksApp:
             resource=resource,
             content_type=content_type,
             metadata=metadata,
-            on_progress_callback=self.progress_callback,
+            on_progress_callback=self.progress_reporter.on_progress,
         )
 
         async def operation(download_context: DownloadContext) -> bool:
@@ -382,196 +260,6 @@ class YaBooksApp:
             return await self.books.download(resource, metadata, verbose=True, context=download_context)
 
         await self.engine.download(context, operation)
-
-    async def _download_batch(self, items: List[dict], content_type: str, plural: str) -> Tuple[int, List[str]]:
-        label = CONTENT_TYPE_LABELS.get(content_type, t("book"))
-        total = len(items)
-
-        console.print(f"\n[cyan]{t('main.downloading')} {plural} ({total} {t('main.items')})...[/cyan]")
-        async def download_one(i: int, book: dict) -> tuple[bool, str]:
-            book_title = book.get('title', t('unknown'))
-            console.print(f"[cyan]{label} {pad_number(i, total)}/{total}: {book_title}[/cyan]", end='')
-            ok = await self.download_resource(book, content_type)
-            if ok:
-                if content_type != "audiobook":
-                    console.print("   [green]✓[/green]")
-            return ok, book_title
-
-        async with asyncio.TaskGroup() as task_group:
-            tasks = [
-                task_group.create_task(download_one(i, book))
-                for i, book in enumerate(items, 1)
-            ]
-
-        results = [task.result() for task in tasks]
-        succeeded = sum(ok for ok, _ in results)
-        failed = [title for ok, title in results if not ok]
-        if failed:
-            self.batch_failed = True
-        return succeeded, failed
-
-    @staticmethod
-    def _print_batch_summary(succeeded: int, total: int, failed: List[str]):
-        if failed:
-            console.print(f"\n[yellow]{t('main.done')}: {succeeded}/{total}. {t('main.failed')}:[/yellow]")
-            for title in failed:
-                console.print(f"  [red]✗[/red] {title}")
-        else:
-            console.print(f"[bold green]✓ {t('main.all_downloaded')}[/bold green]")
-
-    async def process_series(self, series_uuid: str):
-        temp_title = ""
-        series_meta_data = await self.downloader.api_get(f"{BASE_URL}/series/{series_uuid}")
-        s_obj = series_meta_data.get("series", series_meta_data)
-        if isinstance(s_obj, dict) and s_obj.get("title"):
-            temp_title = f"\"{s_obj['title']}\" "
-
-        console.print(f"[dim]{t('main.series_list')} {temp_title}...[/dim]")
-        books = await self.downloader.get_series_books(series_uuid)
-        if not books:
-            console.print(f"[red]{t('main.series_not_found')}[/red]")
-            raise ResourceNotFoundError(f"Series not found: {series_uuid}")
-
-        unique_authors = {
-            self.downloader.format_author_name(b["authors"][0]).strip().lower()
-            for b in books
-            if b.get("authors") and b["authors"][0].strip()
-        }
-        is_multi_author = len(unique_authors) > 1
-        if is_multi_author:
-            series_title = await self.downloader.get_series_title(series_uuid, books)
-            for b in books:
-                b["multi_author_series"] = series_title
-                b["multi_author_series_uuid"] = series_uuid
-
-        books_by_type = {}
-        for book in books:
-            rtype = book.get("resource_type")
-            if not rtype:
-                continue
-            books_by_type.setdefault(rtype, []).append(book)
-        if not books_by_type:
-            console.print(f"[red]{t('main.types_not_found')}[/red]")
-            raise ResourceUnavailableError(f"No downloadable resources in series: {series_uuid}")
-
-        console.print(f"\n[bold]{t('main.series_composition')}[/bold]")
-        for rtype, items in books_by_type.items():
-            console.print(f"  {TYPE_NAMES_ICON.get(rtype, rtype)}: {len(items)} {t('main.items')}")
-
-        if len(books_by_type) == 1:
-            content_type = list(books_by_type.keys())[0]
-            filtered = books_by_type[content_type]
-            console.print(f"\n[cyan]{t('main.series_only')} {TYPE_NAMES_ICON.get(content_type, content_type)}[/cyan]")
-        else:
-            choices = []
-            display_map = {}
-            for i, (rtype, items) in enumerate(books_by_type.items(), 1):
-                console.print(f"{i}. {TYPE_NAMES_ICON.get(rtype, rtype)} ({len(items)} {t('main.items')})")
-                display_map[str(i)] = rtype
-                choices.append(str(i))
-            console.print(f"0. {t('exit')}")
-            choices.append("0")
-            selected = Prompt.ask(t("main.select_type"), choices=choices)
-            if selected == "0":
-                return
-            content_type = display_map[selected]
-            filtered = books_by_type[content_type]
-
-        if content_type == "audiobook" and not await self.ensure_audio_ready():
-            return
-
-        plural = CONTENT_TYPE_PLURAL.get(content_type, t("book_plural"))
-
-        table = Table(title=f"{t('main.series_table')} ({len(filtered)} {t('main.items')})")
-        table.add_column(t("main.number"), justify="right", style="cyan")
-        table.add_column(t("main.title"), style="green")
-        for i, book in enumerate(filtered, 1):
-            authors = book.get("authors", [])
-            table.add_row(str(i), f"{book.get('series_position', '--')} - {book.get('title', t('unknown'))} ({authors[0] if authors else ''})")
-        console.print(table)
-
-        console.print(f"\n[bold]{t('main.options')}[/bold]")
-        console.print(f"[yellow]*[/yellow] - {t('main.download_all')}")
-        console.print(f"[yellow]0[/yellow] - {t('exit').lower()}")
-        console.print(f"{t('main.enter_book_number')} (1-{len(filtered)})")
-        selected = Prompt.ask(t("main.select"))
-        if selected == "0":
-            return
-
-        if selected == "*":
-            succeeded, failed = await self._download_batch(filtered, content_type, plural)
-            self._print_batch_summary(succeeded, len(filtered), failed)
-            return
-
-        try:
-            index = int(selected) - 1
-            if 0 <= index < len(filtered):
-                selected_book = filtered[index]
-                label = CONTENT_TYPE_LABELS.get(content_type, t("book"))
-                console.print(f"[cyan]{label}: {selected_book.get('title', t('unknown'))}[/cyan]", end='')
-                ok = await self.download_resource(selected_book, content_type)
-                if ok and content_type != "audiobook":
-                    console.print("   [green]✓[/green]")
-            else:
-                console.print(f"[red]{t('main.invalid_book_number')}[/red]")
-        except ValueError:
-            console.print(f"[red]{t('main.invalid_choice')}[/red]")
-
-    async def process_author(self, author_uuid: str):
-        console.print(f"[dim]{t('main.author_list')}[/dim]")
-        type_config = {
-            "book": ("📚 EPUB", URLS["author_books"].format(uuid=author_uuid), "books"),
-            "audiobook": (f"🎧 {t('audiobook')}", URLS["author_audiobooks"].format(uuid=author_uuid), "audiobooks"),
-            "comicbook": (f"🎨 {t('comic')}", URLS["author_comicbooks"].format(uuid=author_uuid), "comicbooks"),
-        }
-
-        books_count = {}
-        for rtype, (name, url, item_key) in type_config.items():
-            items = await self.downloader.get_paginated_items(url, item_key)
-            count = len(items)
-            books_count[rtype] = {"count": count, "type_name": name, "items": items}
-
-        total = sum(v["count"] for v in books_count.values())
-        if total == 0:
-            console.print(f"[red]{t('main.author_not_found')}[/red]")
-            raise ResourceNotFoundError(f"Author not found: {author_uuid}")
-
-        console.print(f"\n[bold]{t('main.author_found')} {total}[/bold]")
-        choices = []
-        display_map = {}
-        for i, (rtype, info) in enumerate([(k, v) for k, v in books_count.items() if v["count"] > 0], 1):
-            console.print(f"{i}. {info['type_name']} ({info['count']} {t('main.items')})")
-            display_map[str(i)] = (rtype, info["items"])
-            choices.append(str(i))
-        console.print(f"0. {t('exit')}")
-        choices.append("0")
-        selected = Prompt.ask(f"\n[bold]{t('main.select_content')}[/bold]", choices=choices)
-        if selected == "0":
-            return
-        content_type, items = display_map[selected]
-
-        if content_type == "audiobook" and not await self.ensure_audio_ready():
-            return
-
-        plural = CONTENT_TYPE_PLURAL.get(content_type, t("book_plural"))
-
-        books = []
-        seen_uuids = set()
-        for item in items:
-            resource = item.get("book") or item.get("audiobook") or item.get("comicbook") or item
-            res_uuid = resource.get("uuid", "")
-            if not res_uuid or res_uuid in seen_uuids:
-                continue
-            seen_uuids.add(res_uuid)
-            books.append({
-                "uuid": res_uuid,
-                "title": resource.get("title", t("unknown")),
-                "authors": self.downloader.extract_authors(resource),
-                "resource_type": content_type,
-            })
-
-        succeeded, failed = await self._download_batch(books, content_type, plural)
-        self._print_batch_summary(succeeded, len(books), failed)
 
     async def _download_once(self, resource: dict, content_type: str, context: DownloadContext | None = None) -> bool:
         if content_type == "book":
@@ -588,7 +276,7 @@ class YaBooksApp:
         context = DownloadContext(
             resource=resource,
             content_type=content_type,
-            on_progress_callback=self.progress_callback,
+            on_progress_callback=self.progress_reporter.on_progress,
         )
 
         async def operation(download_context: DownloadContext) -> bool:
@@ -622,7 +310,7 @@ class YaBooksApp:
         metadata_only: bool = False,
         metadata_format: str = "json",
     ) -> int:
-        self.batch_failed = False
+        self.collections.batch_failed = False
         if url:
             value = url
         else:
@@ -669,7 +357,7 @@ class YaBooksApp:
             if not info:
                 console.print(f"[red]{t('main.resource_type_not_found')}[/red]")
                 raise ResourceNotFoundError(value)
-            self.print_metadata(metadata, metadata_format)
+            print_metadata(metadata, metadata_format)
             return 0
 
         type_name = RESOURCE_TYPE_NAMES.get(content_type, content_type)
@@ -680,9 +368,9 @@ class YaBooksApp:
 
         try:
             if content_type == "authors":
-                await self.process_author(uuid)
+                await self.collections.process_author(uuid)
             elif content_type == "series":
-                await self.process_series(uuid)
+                await self.collections.process_series(uuid)
             elif content_type in ("book", "audiobook", "comicbook"):
                 await self.process_single_resource(uuid, content_type)
             else:
@@ -690,7 +378,7 @@ class YaBooksApp:
                 raise ResourceUnavailableError(content_type)
         except SystemExitException:
             console.print(f"[yellow]{t('exit')}...[/yellow]")
-        return 1 if self.batch_failed else 0
+        return 1 if self.collections.batch_failed else 0
 
 
 async def main():
