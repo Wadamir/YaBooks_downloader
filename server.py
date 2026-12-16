@@ -4,15 +4,21 @@ import os
 import sys
 import uuid
 from contextlib import asynccontextmanager
+from collections import OrderedDict
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 # Storage for tasks and task queue
-tasks_db: Dict[str, Dict[str, Any]] = {}
+tasks_db: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 task_queue: asyncio.Queue[str] = asyncio.Queue()
+try:
+    MAX_TASKS = max(1, int(os.getenv("YABOOK_MAX_TASKS", "200")))
+except ValueError:
+    MAX_TASKS = 200
 
 
 class TaskCreateRequest(BaseModel):
@@ -20,6 +26,17 @@ class TaskCreateRequest(BaseModel):
     min_bitrate: bool = False
     max_bitrate: bool = False
     lang: Optional[str] = None
+
+    @field_validator("url")
+    @classmethod
+    def validate_yandex_books_url(cls, url: str) -> str:
+        parsed = urlsplit(url.strip())
+        hostname = parsed.hostname.lower() if parsed.hostname else ""
+        if parsed.scheme != "https" or hostname != "books.yandex.ru":
+            raise ValueError("URL must use https://books.yandex.ru")
+        if parsed.username or parsed.password:
+            raise ValueError("URL must not contain credentials")
+        return url.strip()
 
 
 async def worker_loop() -> None:
@@ -52,6 +69,8 @@ async def worker_loop() -> None:
             )
 
             assert proc.stdout is not None
+            assert proc.stderr is not None
+            stderr_task = asyncio.create_task(proc.stderr.read())
             while True:
                 line = await proc.stdout.readline()
                 if not line:
@@ -69,14 +88,13 @@ async def worker_loop() -> None:
                 except json.JSONDecodeError:
                     pass
 
-            await proc.wait()
+            stderr_output, _ = await asyncio.gather(stderr_task, proc.wait())
             if proc.returncode == 0 and task["status"] != "failed":
                 task["status"] = "completed"
             else:
                 task["status"] = "failed"
-                if not task.get("error") and proc.stderr:
-                    err_out = await proc.stderr.read()
-                    task["error"] = err_out.decode("utf-8", errors="replace").strip()
+                if not task.get("error"):
+                    task["error"] = stderr_output.decode("utf-8", errors="replace").strip()
 
         except Exception as exc:
             task["status"] = "failed"
@@ -97,6 +115,14 @@ app = FastAPI(title="YaBooks Downloader API", lifespan=lifespan)
 
 @app.post("/tasks")
 async def create_task(req: TaskCreateRequest) -> Dict[str, Any]:
+    while len(tasks_db) >= MAX_TASKS:
+        for old_task_id, old_task in list(tasks_db.items()):
+            if old_task["status"] in ("completed", "failed"):
+                del tasks_db[old_task_id]
+                break
+        else:
+            raise HTTPException(status_code=429, detail="Too many tasks in memory")
+
     task_id = str(uuid.uuid4())[:8]
     tasks_db[task_id] = {
         "task_id": task_id,
@@ -136,7 +162,9 @@ async def stream_task_events(task_id: str):
     async def event_generator():
         sent_idx = 0
         while True:
-            task = tasks_db[task_id]
+            task = tasks_db.get(task_id)
+            if task is None:
+                break
             events: List[Dict[str, Any]] = task["events"]
 
             while sent_idx < len(events):

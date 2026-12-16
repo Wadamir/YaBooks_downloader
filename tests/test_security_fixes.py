@@ -6,6 +6,7 @@ from unittest import mock
 from pathlib import Path
 
 import httpx
+from pydantic import ValidationError
 
 from src.api import YandexBooksApi
 from src.downloaders.base import YandexBooksDownloader
@@ -16,6 +17,21 @@ from src.utils.auth import extract_token, save_token_to_env
 
 
 class SecurityFixTests(unittest.TestCase):
+    def test_task_url_accepts_only_books_yandex_ru(self):
+        from server import TaskCreateRequest
+
+        request = TaskCreateRequest(url="https://books.yandex.ru/books/UUID")
+        self.assertEqual(request.url, "https://books.yandex.ru/books/UUID")
+
+        for invalid_url in (
+            "http://books.yandex.ru/books/UUID",
+            "https://example.com/books/UUID",
+            "https://books.yandex.ru.evil.test/books/UUID",
+        ):
+            with self.subTest(url=invalid_url):
+                with self.assertRaises(ValidationError):
+                    TaskCreateRequest(url=invalid_url)
+
     def test_extract_token_from_redirect_url_and_raw_token(self):
         token = "y0_test-token-that-is-long-enough"
         self.assertEqual(
