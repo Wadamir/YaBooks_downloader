@@ -2,7 +2,6 @@ import asyncio
 import os
 import re
 import shutil
-import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -12,8 +11,7 @@ import aiofiles
 import httpx
 from rich.console import Console
 
-from src.config import URLS
-from src.config import FFMPEG_TIMEOUT
+from src.config import FFMPEG_TIMEOUT, MAX_CONCURRENT_FFPROBES, URLS
 from .base import YandexBooksDownloader
 from ..utils.progress import console_output_file, emit
 from ..utils.utils import SystemExitException
@@ -427,7 +425,9 @@ class AudiobooksDownloader:
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=FFMPEG_TIMEOUT)
+            stdout, _ = await asyncio.wait_for(
+                process.communicate(), timeout=min(FFMPEG_TIMEOUT, 30.0)
+            )
             return float(stdout.decode().strip())
         except asyncio.TimeoutError:
             if "process" in locals() and process.returncode is None:
@@ -441,6 +441,150 @@ class AudiobooksDownloader:
             raise
         except Exception:
             raise DownloadError(f"Could not read audio duration: {path}")
+
+    async def _resolve_chapter_durations(
+        self, audio_files: List[Path], ordered_chapters: List[dict]
+    ) -> list[float]:
+        durations = []
+        missing = []
+        for index, chapter in enumerate(ordered_chapters):
+            try:
+                duration = float(chapter.get("duration") or 0)
+            except (TypeError, ValueError):
+                duration = 0
+            durations.append(duration if duration > 0 else 0.0)
+            if duration <= 0:
+                missing.append(index)
+
+        if not missing:
+            return durations
+
+        queue: asyncio.Queue[int] = asyncio.Queue()
+        for index in missing:
+            queue.put_nowait(index)
+        completed = 0
+
+        async def probe_worker() -> None:
+            nonlocal completed
+            while True:
+                try:
+                    index = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                try:
+                    durations[index] = await self._get_audio_duration(audio_files[index])
+                    completed += 1
+                finally:
+                    queue.task_done()
+
+        workers = [
+            asyncio.create_task(probe_worker())
+            for _ in range(min(MAX_CONCURRENT_FFPROBES, len(missing)))
+        ]
+        started = asyncio.get_running_loop().time()
+        last_report = started
+        try:
+            while not all(worker.done() for worker in workers):
+                await asyncio.sleep(1)
+                now = asyncio.get_running_loop().time()
+                if now - last_report >= 10:
+                    console.print(
+                        f"   [dim]{t('ffmpeg.probe_progress', completed=completed, total=len(missing), elapsed=self._format_time(now - started))}[/dim]"
+                    )
+                    emit(
+                        "merge_progress",
+                        phase="probe_durations",
+                        completed=completed,
+                        total=len(missing),
+                        elapsed_seconds=round(now - started),
+                    )
+                    last_report = now
+            await asyncio.gather(*workers)
+        except BaseException:
+            for worker in workers:
+                if not worker.done():
+                    worker.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+            raise
+        return durations
+
+    @staticmethod
+    async def _read_ffmpeg_progress(stream, state: dict[str, str]) -> None:
+        while line := await stream.readline():
+            key, separator, value = line.decode(errors="replace").strip().partition("=")
+            if separator:
+                state[key] = value
+
+    @staticmethod
+    async def _read_stderr_tail(stream) -> str:
+        tail: list[str] = []
+        while line := await stream.readline():
+            tail.append(line.decode(errors="replace"))
+            if len(tail) > 40:
+                del tail[0]
+        return "".join(tail)
+
+    @staticmethod
+    def _time_seconds(value: str | None) -> float | None:
+        if not value or value == "N/A":
+            return None
+        try:
+            hours, minutes, seconds = value.split(":")
+            return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+        except (ValueError, TypeError):
+            return None
+
+    async def _report_merge_heartbeat(
+        self,
+        progress_state: dict[str, str],
+        output_path: Path,
+        total_duration: float,
+        elapsed: float,
+        chapter_count: int,
+    ) -> None:
+        output_time = progress_state.get("out_time")
+        output_seconds = self._time_seconds(output_time)
+        percent = (
+            min(100.0, output_seconds / total_duration * 100)
+            if output_seconds is not None and total_duration > 0
+            else None
+        )
+        output_size = output_path.stat().st_size if output_path.exists() else 0
+        if percent is None:
+            status = t(
+                "ffmpeg.merge_progress_unknown",
+                chapters=chapter_count,
+                size_mb=output_size / 1024 / 1024,
+                elapsed=self._format_time(elapsed),
+            )
+        else:
+            status = t(
+                "ffmpeg.merge_progress",
+                percent=percent,
+                out_time=output_time,
+                total_time=self._format_time(total_duration),
+                size_mb=output_size / 1024 / 1024,
+                elapsed=self._format_time(elapsed),
+            )
+        message = f"   [dim]{status}[/dim]"
+        console.print(message)
+        emit(
+            "merge_progress",
+            phase="muxing",
+            percent=round(percent, 1) if percent is not None else None,
+            output_time=output_time,
+            total_duration_seconds=round(total_duration, 2),
+            elapsed_seconds=round(elapsed),
+            output_size_bytes=output_size,
+            chapters=chapter_count,
+        )
+
+    @staticmethod
+    def _format_time(seconds: float) -> str:
+        total_seconds = max(0, int(seconds))
+        hours, remainder = divmod(total_seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return f"{hours:02}:{minutes:02}:{seconds:02}"
 
     async def merge_chapters(
         self, 
@@ -479,6 +623,9 @@ class AudiobooksDownloader:
                 chapters_by_number.get(self._chapter_number_from_filename(f), {})
                 for f in audio_files
             ]
+            durations = await self._resolve_chapter_durations(
+                audio_files, ordered_chapters
+            )
             
             async with aiofiles.open(filelist_path, 'w', encoding='utf-8') as f:
                 for chapter_file in audio_files:
@@ -541,8 +688,6 @@ class AudiobooksDownloader:
                             except (ValueError, TypeError):
                                 pass
 
-                durations = await asyncio.gather(*[self._get_audio_duration(f) for f in audio_files])
-
                 cumulative_offset = 0.0
                 for chapter_file, chapter, duration in zip(audio_files, ordered_chapters, durations):
                     if duration <= 0:
@@ -560,7 +705,8 @@ class AudiobooksDownloader:
 
                     cumulative_offset += duration
             
-            cmd = ['ffmpeg', '-y', '-f', 'concat', '-safe', '0',
+            cmd = ['ffmpeg', '-y', '-nostats', '-stats_period', '5',
+                   '-progress', 'pipe:1', '-f', 'concat', '-safe', '0',
                    '-i', str(filelist_path), '-i', str(chapters_metadata_path)]
             
             if cover_path.exists():
@@ -574,16 +720,54 @@ class AudiobooksDownloader:
             
             cmd.append(str(temp_output))
             
+            total_duration = sum(duration for duration in durations if duration > 0)
             process = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            progress_state: dict[str, str] = {}
+            progress_reader = asyncio.create_task(
+                self._read_ffmpeg_progress(process.stdout, progress_state)
+            )
+            stderr_reader = asyncio.create_task(self._read_stderr_tail(process.stderr))
+            wait_task = asyncio.create_task(process.wait())
+            started = asyncio.get_running_loop().time()
             try:
-                await asyncio.wait_for(process.communicate(), timeout=FFMPEG_TIMEOUT)
-            except asyncio.TimeoutError:
-                process.kill()
-                await process.communicate()
-                raise DownloadError(t("ffmpeg.timeout"))
+                while not wait_task.done():
+                    elapsed = asyncio.get_running_loop().time() - started
+                    remaining = FFMPEG_TIMEOUT - elapsed
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.shield(wait_task), timeout=min(10.0, remaining)
+                        )
+                    except asyncio.TimeoutError:
+                        await self._report_merge_heartbeat(
+                            progress_state,
+                            temp_output,
+                            total_duration,
+                            elapsed,
+                            len(audio_files),
+                        )
+                returncode = await wait_task
+                await progress_reader
+                stderr_tail = await stderr_reader
+            except BaseException as exc:
+                if process.returncode is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                await wait_task
+                for task in (progress_reader, stderr_reader):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(progress_reader, stderr_reader, return_exceptions=True)
+                if isinstance(exc, asyncio.TimeoutError):
+                    raise DownloadError(t("ffmpeg.timeout")) from exc
+                raise
             
-            if process.returncode == 0 and temp_output.exists() and temp_output.stat().st_size > 0:
+            if returncode == 0 and temp_output.exists() and temp_output.stat().st_size > 0:
                 if output_path.exists():
                     output_path.unlink()
                 temp_output.rename(output_path)
@@ -605,7 +789,8 @@ class AudiobooksDownloader:
                 return True
             else:
                 raise DownloadError(
-                    f"FFmpeg merge failed with exit code {process.returncode}"
+                    "FFmpeg merge failed with exit code "
+                    f"{returncode}: {stderr_tail[-3000:]}"
                 )
                     
         except Exception as e:

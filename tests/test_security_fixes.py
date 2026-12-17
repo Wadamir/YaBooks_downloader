@@ -47,7 +47,7 @@ class SecurityFixTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "YABOOK_S3_BUCKET"):
                 validate_storage_config()
 
-    def test_s3_upload_creates_private_presigned_download_link(self):
+    def test_s3_upload_returns_stable_public_download_link(self):
         with tempfile.TemporaryDirectory() as directory:
             library = Path(directory) / "MyBooks"
             book = library / "Author" / "Book.epub"
@@ -60,6 +60,7 @@ class SecurityFixTests(unittest.TestCase):
                 mock.patch("src.storage.backends.S3_BUCKET", "books-bucket"),
                 mock.patch("src.storage.backends.S3_PREFIX", "library"),
                 mock.patch("src.storage.backends.S3_PRESIGNED_URL_TTL", 3600),
+                mock.patch("src.storage.backends.PUBLIC_SERVER", "https://books.test"),
                 mock.patch("src.storage.backends.TASK_DB_PATH", Path(directory) / "tasks.sqlite3"),
                 mock.patch("src.storage.backends.validate_storage_config"),
                 mock.patch("src.storage.backends.create_s3_client", return_value=client),
@@ -78,13 +79,13 @@ class SecurityFixTests(unittest.TestCase):
                 "library/Author/Book.epub",
                 ExtraArgs={"ContentType": "application/epub+zip"},
             )
-            client.generate_presigned_url.assert_called_once_with(
-                "get_object",
-                Params={"Bucket": "books-bucket", "Key": "library/Author/Book.epub"},
-                ExpiresIn=3600,
-                HttpMethod="GET",
+            client.generate_presigned_url.assert_not_called()
+            self.assertEqual(
+                result["download_url"],
+                "https://books.test/library/"
+                + result["object_id"]
+                + "/download",
             )
-            self.assertEqual(result["download_url"], "https://s3.test/signed")
             self.assertEqual(result["title"], "Book")
             self.assertEqual(result["format"], "epub")
             self.assertEqual(result["storage_backend"], "s3")
@@ -152,7 +153,7 @@ class SecurityFixTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_library_link_endpoint_signs_registered_object_on_demand(self):
+    def test_library_link_endpoint_returns_stable_public_url(self):
         async def run():
             item = {
                 "object_id": "object-1",
@@ -166,16 +167,17 @@ class SecurityFixTests(unittest.TestCase):
             with (
                 mock.patch(
                     "src.storage.backends.create_s3_download_url",
-                    side_effect=["https://s3.test/fresh-1", "https://s3.test/fresh-2"],
-                ) as signer,
-                mock.patch("src.storage.backends.S3_PRESIGNED_URL_TTL", 3600),
+                    side_effect=AssertionError("link endpoint must not sign S3 URLs"),
+                ),
+                mock.patch("src.storage.backends.PUBLIC_SERVER", "https://books.test"),
             ):
                 first = await get_library_download_link("object-1", request)
                 second = await get_library_download_link("object-1", request)
 
-            self.assertEqual(first["download_url"], "https://s3.test/fresh-1")
-            self.assertEqual(second["download_url"], "https://s3.test/fresh-2")
-            self.assertEqual(signer.call_count, 2)
+            self.assertEqual(
+                first["download_url"], "https://books.test/library/object-1/download"
+            )
+            self.assertEqual(second["download_url"], first["download_url"])
 
         asyncio.run(run())
 

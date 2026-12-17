@@ -57,6 +57,7 @@ def emit(event: str, **data: Any) -> None:
         "chapter_failed",
         "chapter_speed",
         "merge_started",
+        "merge_progress",
         "merge_completed",
         "console",
         "completed",

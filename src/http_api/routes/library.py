@@ -72,7 +72,9 @@ async def get_library_download_link(
     }
 
 
-@router.get("/{object_id}/download", name="download_library_file")
+@router.get(
+    "/{object_id}/download", name="download_library_file", response_model=None
+)
 async def download_library_file(
     object_id: str, request: Request
 ) -> FileResponse | RedirectResponse:

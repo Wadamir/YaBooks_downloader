@@ -42,7 +42,10 @@
     "windows": "Для Windows 10/11 удобно его установить командой в PowerShell: winget install ffmpeg",
     "retry": "Установите FFmpeg и повторите запуск скрипта.",
     "timeout": "FFmpeg превысил таймаут объединения",
-    "merge_error": "Ошибка при объединении"
+    "merge_error": "Ошибка при объединении",
+    "probe_progress": "Читаю длительность глав без данных API: {completed}/{total} (прошло {elapsed})",
+    "merge_progress": "Объединение M4B: {percent:.1f}% ({out_time} / {total_time}); файл {size_mb:.1f} МБ; прошло {elapsed}",
+    "merge_progress_unknown": "Объединение M4B продолжается; FFmpeg пока не сообщил позицию; глав: {chapters}; файл {size_mb:.1f} МБ; прошло {elapsed}"
   },
   "main": {
     "loading": "Загрузка",

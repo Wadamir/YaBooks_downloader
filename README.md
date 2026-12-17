@@ -116,6 +116,7 @@ Example events:
 | `chapter_failed` | `number`, `chapter` | A chapter failed after retries |
 | `chapter_speed` | `number`, `chapter`, download and average speed fields | Chapter transfer statistics |
 | `merge_started` | `chapters` | FFmpeg merge started |
+| `merge_progress` | `phase`, elapsed time, output size, and FFmpeg output time/percent when available | Merge heartbeat, emitted every 10 seconds |
 | `merge_completed` | `file_path`, `size_bytes` | FFmpeg merge completed |
 | `completed` | `file_path`, `download_url`, `object_key`, `size_bytes` | Download and selected storage operation completed |
 | `failed` | `error` | Download failed |
@@ -140,6 +141,7 @@ application defaults:
 
 ```env
 YABOOK_MAX_CONCURRENT_DOWNLOADS=3
+YABOOK_MAX_CONCURRENT_FFPROBES=2
 YABOOK_DOWNLOAD_RETRY_ATTEMPTS=3
 YABOOK_DOWNLOAD_RETRY_DELAY=2
 YABOOK_TITLE_MAX_LENGTH=60
@@ -168,6 +170,10 @@ YABOOK_TASK_DB=/app/data/tasks.sqlite3
 YABOOK_UID=1000
 YABOOK_GID=1000
 ```
+
+`YABOOK_MAX_CONCURRENT_FFPROBES` controls parallel chapter-duration probes when
+the playlist does not provide durations. It defaults to `2` and accepts values
+from `1` to `8`.
 
 ## Docker
 

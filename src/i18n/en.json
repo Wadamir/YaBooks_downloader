@@ -42,7 +42,10 @@
     "windows": "On Windows 10/11, install it with this PowerShell command: winget install ffmpeg",
     "retry": "Install FFmpeg and start the script again.",
     "timeout": "FFmpeg merging timed out",
-    "merge_error": "Error while merging"
+    "merge_error": "Error while merging",
+    "probe_progress": "Reading missing chapter durations: {completed}/{total} (elapsed {elapsed})",
+    "merge_progress": "M4B merge: {percent:.1f}% ({out_time} / {total_time}); output {size_mb:.1f} MB; elapsed {elapsed}",
+    "merge_progress_unknown": "M4B merge is running; FFmpeg has not reported output time; {chapters} chapters; output {size_mb:.1f} MB; elapsed {elapsed}"
   },
   "main": {
     "loading": "Downloading",

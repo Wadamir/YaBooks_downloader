@@ -109,6 +109,7 @@ setup_logger(log_json=False)
 | `chapter_failed` | `number`, `chapter` | Глава не скачалась после всех попыток |
 | `chapter_speed` | `number`, `chapter`, поля скорости скачивания | Статистика передачи главы |
 | `merge_started` | `chapters` | Начато объединение FFmpeg |
+| `merge_progress` | `phase`, прошедшее время, размер файла и позиция/процент FFmpeg, если доступны | Heartbeat объединения каждые 10 секунд |
 | `merge_completed` | `file_path`, `size_bytes` | Объединение FFmpeg завершено |
 | `completed` | `file_path`, `download_url`, `object_key`, `size_bytes` | Скачивание и сохранение завершены |
 | `failed` | `error` | Скачивание завершилось ошибкой |
@@ -117,6 +118,8 @@ setup_logger(log_json=False)
 цикла: `status=start`, затем `status=finish`. Объединение M4B также
 использует пару `start`/`finish`. В finish-событии есть `success=true` или
 `success=false`; при ошибке дополнительно передается поле `error`.
+При подготовке глав `ffprobe` запускается максимум для двух файлов одновременно;
+если длительность известна из API, повторный запуск `ffprobe` не нужен.
 
 Docker Compose (после авторизации):
 
@@ -264,6 +267,7 @@ curl http://127.0.0.1:8000/library/OBJECT_ID/link
 
 ```env
 YABOOK_MAX_CONCURRENT_DOWNLOADS=3
+YABOOK_MAX_CONCURRENT_FFPROBES=2
 YABOOK_DOWNLOAD_RETRY_ATTEMPTS=3
 YABOOK_DOWNLOAD_RETRY_DELAY=2
 YABOOK_TITLE_MAX_LENGTH=60
@@ -294,6 +298,9 @@ YABOOK_TASK_DB=/app/data/tasks.sqlite3
 YABOOK_UID=1000
 YABOOK_GID=1000
 ```
+`YABOOK_MAX_CONCURRENT_FFPROBES` задаёт число одновременных проверок длительности
+глав, если API не предоставило эти данные. По умолчанию — `2`; допустимые значения
+от `1` до `8`.
 ## Инструкция по установке среды запуска скрипта (для Windows):
 1. Предлагаю к использованию UV — сверхбыстрый менеджер Python от компании Astral.
 Установка из PowerShell: *powershell -c "irm https://astral.sh/uv/install.ps1 | iex"*
