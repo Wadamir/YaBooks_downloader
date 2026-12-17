@@ -519,6 +519,16 @@ class YandexBooksDownloader:
             cover_url = cover_data.get("large") or cover_data.get("medium") or cover_data.get("small")
 
         original_year = book_data.get("original_year")
+        page_count = (
+            book_data.get("pages_count")
+            or book_data.get("page_count")
+            or book_data.get("paper_page_count")
+            or book_data.get("pages")
+            or data.get("pages_count")
+            or data.get("page_count")
+            or data.get("paper_page_count")
+            or data.get("pages")
+        )
         owner_catalog_title = book_data.get("owner_catalog_title")
         language = book_data.get("language")
         age_restriction = book_data.get("age_restriction")
@@ -545,6 +555,7 @@ class YandexBooksDownloader:
             "content_type": content_type,
             "source": source,
             "original_year": original_year,
+            "page_count": page_count,
             "owner_catalog_title": owner_catalog_title,
             "language": language,
             "age_restriction": age_restriction,
