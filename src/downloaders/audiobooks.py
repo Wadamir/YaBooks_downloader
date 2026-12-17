@@ -63,6 +63,9 @@ class AudiobooksDownloader:
                                     break
                 except Exception as exc:
                     raise DownloadError(str(exc)) from exc
+
+        if context is not None:
+            context.metadata = metadata
         
         playlist_url = URLS["audiobook_playlist"].format(uuid=uuid)
         playlist_data = await self.downloader.api_get(playlist_url)

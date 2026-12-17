@@ -31,6 +31,8 @@ class ComicsDownloader:
             raise ResourceUnavailableError(resource.get("title", t("unknown")))
         
         info, metadata = await self.downloader.get_resource_info(uuid, "comicbook")
+        if context is not None:
+            context.metadata = metadata
         
         title = resource.get("title", t("unknown_title"))
         authors = resource.get("authors", [])

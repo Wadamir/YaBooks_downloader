@@ -38,6 +38,7 @@ class StorageBackend(Protocol):
         author: str | None,
         resource_uuid: str,
         content_type: str,
+        metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]: ...
 
     def create_download_url(
@@ -122,6 +123,7 @@ def upload_completed_file(
     author: str | None,
     resource_uuid: str,
     content_type: str,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Upload a finished local file and create a private presigned GET URL."""
     validate_storage_config()
@@ -155,13 +157,14 @@ def upload_completed_file(
         "format": resolved_file.suffix.lower().lstrip("."),
         "size_bytes": resolved_file.stat().st_size,
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": metadata,
     }
     LibraryRegistry(TASK_DB_PATH).register_sync(
         {"storage_backend": "s3", "file_path": None, **item}
     )
     return {
         "storage_backend": "s3",
-        **item,
+        **{key: value for key, value in item.items() if key != "metadata"},
         "download_url": public_download_url(object_id),
         "url_expires_in": None,
         "file_path": None,
@@ -175,6 +178,7 @@ def register_local_file(
     author: str | None,
     resource_uuid: str,
     content_type: str,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Keep the persistent catalog populated when storing files locally."""
     library_root = MYBOOKS_DIR.resolve()
@@ -196,8 +200,10 @@ def register_local_file(
         "format": resolved_file.suffix.lower().lstrip("."),
         "size_bytes": resolved_file.stat().st_size,
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": metadata,
     }
     LibraryRegistry(TASK_DB_PATH).register_sync(item)
+    item.pop("metadata", None)
     item["download_url"] = public_download_url(item["object_id"])
     return item
 

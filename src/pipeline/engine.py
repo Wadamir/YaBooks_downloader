@@ -72,6 +72,7 @@ class DownloadEngine:
                                 author=author,
                                 resource_uuid=context.uuid,
                                 content_type=context.content_type,
+                                metadata=context.metadata,
                             )
                             if self.storage_backend.removes_local_file_after_store:
                                 await asyncio.to_thread(

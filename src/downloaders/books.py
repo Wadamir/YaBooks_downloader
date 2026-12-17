@@ -42,6 +42,8 @@ class BooksDownloader:
 
         if metadata is None:
             metadata = {}
+        if context is not None:
+            context.metadata = metadata
         
         if info and not self.downloader.check_availability(info, "book"):
             title = metadata.get('title', t('unknown')) if metadata else resource.get('title', t('unknown'))

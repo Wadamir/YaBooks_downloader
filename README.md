@@ -213,10 +213,20 @@ Every finished file is recorded in one SQLite catalog on the persistent Docker
 volume, whether it is stored locally or in S3. On startup, existing local
 EPUB/CBZ/M4B files are indexed too. Browse it with
 `GET /library?limit=50&offset=0`; entries include an `object_id`, backend, title,
-author, format, size, and save time. Request a URL at
+format, size, save time, and structured `authors`, `narrators`, `genres`,
+`series`, `original_year`, `content_type`, and `language` fields. Filter by any
+combination with query parameters `author`, `narrator`, `genre`, `series`,
+`original_year`, `content_type`, and `language`; names are matched case
+insensitively. Request a URL at
 `GET /library/{object_id}/link`: both backends return the stable `PUBLIC_SERVER`
 download URL. S3 objects remain in the bucket
 until manually deleted or removed by a lifecycle policy.
+The SQLite catalog separates downloaded files (`library_items`) from resource
+metadata (`library_resources`). People, genres, and series have lookup tables
+(`library_people`, `library_genres`, `library_series`) and resource link tables
+(`library_resource_people`, `library_resource_genres`,
+`library_resource_series`). The full extracted source metadata is retained as
+`library_resources.metadata_json` and returned as `metadata` in the API.
 Task records and progress events are stored in the persistent Docker volume
 `yabooks_data` and survive container recreation. Tasks that were queued are
 reloaded after startup; a task interrupted while running is marked failed and

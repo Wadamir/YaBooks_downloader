@@ -409,6 +409,40 @@ class YandexBooksDownloader:
 
         return narrators
 
+    @staticmethod
+    def extract_named_entities(data: dict, book_data: dict, field: str) -> list[dict]:
+        entities: list[dict] = []
+        for source in (data, book_data):
+            candidates = []
+            object_values = source.get(f"{field}_objects", [])
+            field_values = source.get(field, [])
+            candidates.extend(object_values if isinstance(object_values, list) else [])
+            if isinstance(field_values, str):
+                candidates.extend(field_values.split(","))
+            elif isinstance(field_values, list):
+                candidates.extend(field_values)
+            for candidate in candidates:
+                if isinstance(candidate, dict):
+                    name = candidate.get("name") or candidate.get("title")
+                    source_id = candidate.get("uuid") or candidate.get("id")
+                else:
+                    name = candidate
+                    source_id = None
+                if not isinstance(name, str) or not name.strip():
+                    continue
+                name = name.strip()
+                existing = next(
+                    (entry for entry in entities if entry["name"].casefold() == name.casefold()),
+                    None,
+                )
+                if existing is None:
+                    entities.append(
+                        {"name": name, "uuid": str(source_id) if source_id else None}
+                    )
+                elif not existing.get("uuid") and source_id:
+                    existing["uuid"] = str(source_id)
+        return entities
+
     async def get_resource_info(self, uuid: str, content_type: str) -> Tuple[dict, dict]:
         urls = {
             "book": URLS["books_info"].format(uuid=uuid),
@@ -430,19 +464,31 @@ class YandexBooksDownloader:
         title = book_data.get("title", t("unknown"))
         authors = self.extract_authors(data) or self.extract_authors(book_data)
         narrators = self.extract_narrators(data) or self.extract_narrators(book_data)
+        author_entities = self.extract_named_entities(data, book_data, "authors")
+        narrator_entities = self.extract_named_entities(data, book_data, "narrators")
         annotation = book_data.get("annotation", "")
 
         EXCLUDED_TOPICS = {t("excluded_virtual_narrator"), t("excluded_audio")}
         topics = book_data.get("topics", [])
         genres = []
+        genre_entities = []
         if isinstance(topics, list):
             for topic in topics:
                 if isinstance(topic, dict):
                     name = topic.get("title") or topic.get("name") or ""
                     if name and name not in EXCLUDED_TOPICS:
                         genres.append(name)
+                        genre_entities.append(
+                            {
+                                "name": name,
+                                "uuid": str(topic.get("uuid") or topic.get("id"))
+                                if topic.get("uuid") or topic.get("id")
+                                else None,
+                            }
+                        )
                 elif isinstance(topic, str) and topic not in EXCLUDED_TOPICS:
                     genres.append(topic)
+                    genre_entities.append({"name": topic, "uuid": None})
 
         publishers_data = book_data.get("publishers", [])
         publishers = []
@@ -486,9 +532,12 @@ class YandexBooksDownloader:
         metadata = {
             "title": title,
             "authors": authors,
+            "author_entities": author_entities,
             "narrators": narrators,
+            "narrator_entities": narrator_entities,
             "annotation": annotation,
             "genres": genres,
+            "genre_entities": genre_entities,
             "publishers": publishers,
             "series_list": series_list,
             "cover_url": cover_url,

@@ -15,12 +15,29 @@ router = APIRouter(prefix="/library", tags=["library"])
 
 @router.get("")
 async def list_library(
-    request: Request, limit: int = 50, offset: int = 0
+    request: Request,
+    limit: int = 50,
+    offset: int = 0,
+    author: str | None = None,
+    genre: str | None = None,
+    original_year: int | None = None,
+    content_type: str | None = None,
+    language: str | None = None,
+    series: str | None = None,
+    narrator: str | None = None,
 ) -> dict[str, Any]:
     if limit < 1 or limit > 200 or offset < 0:
         raise HTTPException(status_code=422, detail="Invalid pagination parameters")
     result = await request.app.state.library_registry.list_items(
-        limit=limit, offset=offset
+        limit=limit,
+        offset=offset,
+        author=author,
+        genre=genre,
+        original_year=original_year,
+        content_type=content_type,
+        language=language,
+        series=series,
+        narrator=narrator,
     )
     for item in result["items"]:
         item.pop("object_key", None)
