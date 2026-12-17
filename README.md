@@ -146,6 +146,7 @@ YABOOK_TITLE_MAX_LENGTH=60
 YABOOK_DOWNLOAD_DIR=MyBooks
 YABOOK_FILE_RETENTION_DAYS=0
 YABOOK_STORAGE_BACKEND=local
+PUBLIC_SERVER=http://localhost:8000
 YABOOK_S3_ENDPOINT_URL=https://s3.ru1.storage.beget.cloud
 YABOOK_S3_BUCKET=
 YABOOK_S3_ACCESS_KEY=
@@ -196,18 +197,25 @@ Set `YABOOK_STORAGE_BACKEND=s3` to upload finished files to S3. Downloading,
 EPUB/CBZ generation, and audiobook merging still happen locally; after a
 successful upload, the local final file is removed. Set the endpoint, bucket,
 access key, and secret key in `.env`. Beget uses region `ru1` and endpoint
-`https://s3.ru1.storage.beget.cloud`. The API returns a locally generated
-presigned download URL, valid for `YABOOK_S3_PRESIGNED_URL_TTL` seconds
-(default 24 hours, maximum 7 days). Keep the bucket private and protect `.env`.
-During transfer the API task status is `uploading`; the completed event and
-task result include the presigned `download_url` and its `object_key`.
+`https://s3.ru1.storage.beget.cloud`. Set `PUBLIC_SERVER` to the externally
+reachable base URL of this API (for example, `https://books.example.com`). Both
+storage backends return a stable download URL under `PUBLIC_SERVER`. For S3
+items, the download endpoint redirects to a fresh private presigned URL, valid
+for `YABOOK_S3_PRESIGNED_URL_TTL` seconds (default 24 hours, maximum 7 days).
+Keep the bucket private and protect `.env`. During transfer the API task status
+is `uploading`; the completed event and task result include the stable
+`download_url` and S3 `object_key` when applicable.
+At API startup, local mode checks that the `PUBLIC_SERVER` host and port accept
+connections. Loopback addresses such as `localhost` are skipped because the API
+is not listening yet during its own startup. S3 mode checks that all required
+S3 settings are present and does not check `PUBLIC_SERVER`.
 Every finished file is recorded in one SQLite catalog on the persistent Docker
 volume, whether it is stored locally or in S3. On startup, existing local
 EPUB/CBZ/M4B files are indexed too. Browse it with
 `GET /library?limit=50&offset=0`; entries include an `object_id`, backend, title,
 author, format, size, and save time. Request a URL at
-`GET /library/{object_id}/link`: local files return an API download URL, while
-S3 objects get a newly signed temporary link. S3 objects remain in the bucket
+`GET /library/{object_id}/link`: both backends return the stable `PUBLIC_SERVER`
+download URL. S3 objects remain in the bucket
 until manually deleted or removed by a lifecycle policy.
 Task records and progress events are stored in the persistent Docker volume
 `yabooks_data` and survive container recreation. Tasks that were queued are

@@ -1,6 +1,8 @@
 import os
 import random
+import socket
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 def _load_env_file() -> None:
@@ -89,6 +91,35 @@ def validate_storage_config() -> None:
             raise ValueError("YABOOK_S3_ENDPOINT_URL must be an HTTP(S) URL")
 
 
+def validate_startup_config() -> None:
+    """Validate the selected storage backend and local download server."""
+    validate_storage_config()
+    if STORAGE_BACKEND != "local":
+        return
+
+    parsed = urlsplit(PUBLIC_SERVER)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("PUBLIC_SERVER must be a valid HTTP(S) base URL")
+
+    loopback_hosts = {"localhost", "127.0.0.1", "::1"}
+    if parsed.hostname.lower() not in loopback_hosts:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            with socket.create_connection((parsed.hostname, port), timeout=3):
+                pass
+        except OSError as exc:
+            raise ValueError(
+                f"PUBLIC_SERVER is not reachable at {parsed.hostname}:{port}"
+            ) from exc
+
+
 _load_env_file()
 
 BASE_URL = "https://api.bookmate.yandex.net/api/v5"
@@ -105,6 +136,7 @@ TASK_DB_PATH = Path(
 )
 
 STORAGE_BACKEND = os.getenv("YABOOK_STORAGE_BACKEND", "local").strip().lower()
+PUBLIC_SERVER = os.getenv("PUBLIC_SERVER", "http://localhost:8000").strip().rstrip("/")
 S3_ENDPOINT_URL = os.getenv("YABOOK_S3_ENDPOINT_URL", "").strip().rstrip("/")
 S3_BUCKET = os.getenv("YABOOK_S3_BUCKET", "").strip()
 S3_ACCESS_KEY = os.getenv("YABOOK_S3_ACCESS_KEY", "").strip()

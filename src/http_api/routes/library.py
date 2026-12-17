@@ -5,7 +5,7 @@ import mimetypes
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 from src.config import MYBOOKS_DIR
 from src.storage.backends import create_storage_backend
@@ -37,16 +37,10 @@ async def get_library_download_link(
     if item is None:
         raise HTTPException(status_code=404, detail="Library item not found")
     backend = create_storage_backend(item["storage_backend"])
-    local_download_url = None
-    if backend.uses_local_download_route:
-        local_download_url = str(
-            request.url_for("download_library_file", object_id=object_id)
-        )
     try:
         download_url = await asyncio.to_thread(
             backend.create_download_url,
             item,
-            local_download_url=local_download_url,
         )
     except Exception as exc:
         raise HTTPException(
@@ -57,17 +51,27 @@ async def get_library_download_link(
         "storage_backend": item["storage_backend"],
         "object_key": item["object_key"],
         "download_url": download_url,
-        "url_expires_in": backend.url_expires_in,
+        "url_expires_in": None,
     }
 
 
 @router.get("/{object_id}/download", name="download_library_file")
-async def download_library_file(object_id: str, request: Request) -> FileResponse:
+async def download_library_file(
+    object_id: str, request: Request
+) -> FileResponse | RedirectResponse:
     registry = request.app.state.library_registry
     item = await registry.get_item(object_id)
     if item is None:
-        raise HTTPException(status_code=404, detail="Local library item not found")
+        raise HTTPException(status_code=404, detail="Library item not found")
     backend = create_storage_backend(item["storage_backend"])
+    if item["storage_backend"] == "s3":
+        try:
+            download_url = await asyncio.to_thread(backend.create_download_url, item)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502, detail="Could not create library download link"
+            ) from exc
+        return RedirectResponse(download_url, status_code=307)
     file_path = backend.local_file_path(item)
     if file_path is None:
         raise HTTPException(status_code=404, detail="Local library item not found")

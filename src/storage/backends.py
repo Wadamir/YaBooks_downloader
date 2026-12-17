@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 from src.config import (
     MYBOOKS_DIR,
+    PUBLIC_SERVER,
     S3_ACCESS_KEY,
     S3_BUCKET,
     S3_ENDPOINT_URL,
@@ -59,9 +60,7 @@ class LocalStorageBackend:
     def create_download_url(
         self, item: dict[str, Any], *, local_download_url: str | None = None
     ) -> str:
-        if not local_download_url:
-            raise ValueError("A local API download URL is required")
-        return local_download_url
+        return public_download_url(item["object_id"])
 
     def local_file_path(self, item: dict[str, Any]) -> Path | None:
         if item.get("storage_backend") != self.name or not item.get("file_path"):
@@ -82,7 +81,7 @@ class S3StorageBackend:
     def create_download_url(
         self, item: dict[str, Any], *, local_download_url: str | None = None
     ) -> str:
-        return create_s3_download_url(item["object_key"])
+        return public_download_url(item["object_id"])
 
     def local_file_path(self, item: dict[str, Any]) -> Path | None:
         return None
@@ -145,12 +144,6 @@ def upload_completed_file(
         object_key,
         ExtraArgs=extra_args,
     )
-    download_url = client.generate_presigned_url(
-        "get_object",
-        Params={"Bucket": S3_BUCKET, "Key": object_key},
-        ExpiresIn=S3_PRESIGNED_URL_TTL,
-        HttpMethod="GET",
-    )
     object_id = hashlib.sha256(f"{S3_BUCKET}/{object_key}".encode()).hexdigest()[:32]
     item = {
         "object_id": object_id,
@@ -169,8 +162,8 @@ def upload_completed_file(
     return {
         "storage_backend": "s3",
         **item,
-        "download_url": download_url,
-        "url_expires_in": S3_PRESIGNED_URL_TTL,
+        "download_url": public_download_url(object_id),
+        "url_expires_in": None,
         "file_path": None,
     }
 
@@ -205,7 +198,13 @@ def register_local_file(
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
     }
     LibraryRegistry(TASK_DB_PATH).register_sync(item)
+    item["download_url"] = public_download_url(item["object_id"])
     return item
+
+
+def public_download_url(object_id: str) -> str:
+    """Build the stable public API URL for a library item."""
+    return f"{PUBLIC_SERVER}/library/{object_id}/download"
 
 
 def create_s3_download_url(object_key: str) -> str:

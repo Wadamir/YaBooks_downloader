@@ -11,7 +11,7 @@ from src.config import (
     MAX_TASKS,
     MYBOOKS_DIR,
     TASK_DB_PATH,
-    validate_storage_config,
+    validate_startup_config,
 )
 from src.db.library_registry import LibraryRegistry
 from src.db.task_store import TaskStore
@@ -26,7 +26,7 @@ from src.workers.task_worker import TaskWorker, restore_tasks
 def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        validate_storage_config()
+        validate_startup_config()
         tasks = OrderedDict()
         queue: asyncio.Queue[str] = asyncio.Queue()
         task_store = TaskStore(TASK_DB_PATH)
