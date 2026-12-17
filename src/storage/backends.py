@@ -82,7 +82,9 @@ class S3StorageBackend:
     def create_download_url(
         self, item: dict[str, Any], *, local_download_url: str | None = None
     ) -> str:
-        return public_download_url(item["object_id"])
+        if not item.get("object_key"):
+            raise ValueError("S3 library item has no object key")
+        return create_s3_download_url(item["object_key"])
 
     def local_file_path(self, item: dict[str, Any]) -> Path | None:
         return None
@@ -165,8 +167,8 @@ def upload_completed_file(
     return {
         "storage_backend": "s3",
         **{key: value for key, value in item.items() if key != "metadata"},
-        "download_url": public_download_url(object_id),
-        "url_expires_in": None,
+        "download_url": create_s3_download_url(object_key),
+        "url_expires_in": S3_PRESIGNED_URL_TTL,
         "file_path": None,
     }
 

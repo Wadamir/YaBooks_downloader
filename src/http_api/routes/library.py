@@ -68,7 +68,7 @@ async def get_library_download_link(
         "storage_backend": item["storage_backend"],
         "object_key": item["object_key"],
         "download_url": download_url,
-        "url_expires_in": None,
+        "url_expires_in": backend.url_expires_in,
     }
 
 
