@@ -477,6 +477,17 @@ class LibraryRegistry:
                 ((object_id,) for object_id in missing),
             )
 
+    async def delete_item(self, object_id: str) -> bool:
+        return await self._run(self._delete_item_sync, object_id)
+
+    def _delete_item_sync(self, object_id: str) -> bool:
+        with self.database.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM library_items WHERE object_id = ?",
+                (object_id,),
+            )
+            return cursor.rowcount > 0
+
     @staticmethod
     def _row_to_item(row: tuple[Any, ...]) -> dict[str, Any]:
         fields = (

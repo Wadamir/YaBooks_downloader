@@ -47,6 +47,8 @@ class StorageBackend(Protocol):
 
     def local_file_path(self, item: dict[str, Any]) -> Path | None: ...
 
+    def delete_stored_item(self, item: dict[str, Any]) -> None: ...
+
 
 class LocalStorageBackend:
     name = "local"
@@ -68,6 +70,18 @@ class LocalStorageBackend:
             return None
         return Path(item["file_path"])
 
+    def delete_stored_item(self, item: dict[str, Any]) -> None:
+        file_path = self.local_file_path(item)
+        if file_path is None:
+            raise ValueError("Local library item has no file path")
+        resolved_file = file_path.resolve(strict=False)
+        try:
+            resolved_file.relative_to(MYBOOKS_DIR.resolve())
+        except ValueError as exc:
+            raise ValueError("Library file is outside the configured download directory") from exc
+        if resolved_file.is_file() or resolved_file.is_symlink():
+            resolved_file.unlink()
+
 
 class S3StorageBackend:
     name = "s3"
@@ -88,6 +102,14 @@ class S3StorageBackend:
 
     def local_file_path(self, item: dict[str, Any]) -> Path | None:
         return None
+
+    def delete_stored_item(self, item: dict[str, Any]) -> None:
+        if not item.get("object_key"):
+            raise ValueError("S3 library item has no object key")
+        create_s3_client().delete_object(
+            Bucket=S3_BUCKET,
+            Key=item["object_key"],
+        )
 
 
 def create_storage_backend(name: str | None = None) -> StorageBackend:

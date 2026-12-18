@@ -45,6 +45,28 @@ async def list_library(
     return result
 
 
+@router.delete("/{object_id}")
+async def delete_library_item(object_id: str, request: Request) -> dict[str, Any]:
+    registry = request.app.state.library_registry
+    item = await registry.get_item(object_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Library item not found")
+
+    backend = create_storage_backend(item["storage_backend"])
+    try:
+        await asyncio.to_thread(backend.delete_stored_item, item)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not delete the library item",
+        ) from exc
+
+    deleted = await registry.delete_item(object_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Library item not found")
+    return {"object_id": object_id, "deleted": True}
+
+
 @router.get("/{object_id}/link")
 async def get_library_download_link(
     object_id: str, request: Request
