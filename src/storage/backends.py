@@ -28,7 +28,9 @@ class StorageBackend(Protocol):
     has_upload_stage: bool
     uses_local_download_route: bool
     removes_local_file_after_store: bool
-    url_expires_in: int | None
+
+    @property
+    def url_expires_in(self) -> int | None: ...
 
     def store_completed_file(
         self,
@@ -42,7 +44,7 @@ class StorageBackend(Protocol):
     ) -> dict[str, Any]: ...
 
     def create_download_url(
-        self, item: dict[str, Any], *, local_download_url: str | None = None
+        self, item: dict[str, Any]
     ) -> str: ...
 
     def local_file_path(self, item: dict[str, Any]) -> Path | None: ...
@@ -61,7 +63,7 @@ class LocalStorageBackend:
         return register_local_file(file_path, **metadata)
 
     def create_download_url(
-        self, item: dict[str, Any], *, local_download_url: str | None = None
+        self, item: dict[str, Any]
     ) -> str:
         return public_download_url(item["object_id"])
 
@@ -94,13 +96,14 @@ class S3StorageBackend:
         return upload_completed_file(file_path, **metadata)
 
     def create_download_url(
-        self, item: dict[str, Any], *, local_download_url: str | None = None
+        self, item: dict[str, Any]
     ) -> str:
         if not item.get("object_key"):
             raise ValueError("S3 library item has no object key")
         return create_s3_download_url(item["object_key"])
 
     def local_file_path(self, item: dict[str, Any]) -> Path | None:
+        del item
         return None
 
     def delete_stored_item(self, item: dict[str, Any]) -> None:

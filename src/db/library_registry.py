@@ -490,15 +490,25 @@ class LibraryRegistry:
 
     @staticmethod
     def _row_to_item(row: tuple[Any, ...]) -> dict[str, Any]:
-        fields = (
-            "object_id", "resource_id", "storage_backend", "object_key",
-            "file_path", "title", "author", "resource_uuid", "content_type",
-            "format", "size_bytes", "uploaded_at", "original_year", "language",
-            "source_url", "metadata_json",
-        )
-        item = dict(zip(fields, row))
-        serialized_metadata = item.pop("metadata_json")
-        item["metadata"] = (
+        serialized_metadata = row[15]
+        item: dict[str, Any] = {
+            "object_id": row[0],
+            "resource_id": row[1],
+            "storage_backend": row[2],
+            "object_key": row[3],
+            "file_path": row[4],
+            "title": row[5],
+            "author": row[6],
+            "resource_uuid": row[7],
+            "content_type": row[8],
+            "format": row[9],
+            "size_bytes": row[10],
+            "uploaded_at": row[11],
+            "original_year": row[12],
+            "language": row[13],
+            "source_url": row[14],
+            "metadata": (
             json.loads(serialized_metadata) if serialized_metadata is not None else None
-        )
+            ),
+        }
         return item

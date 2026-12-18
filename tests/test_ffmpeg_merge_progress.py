@@ -15,6 +15,7 @@ class FFmpegMergeProgressTests(unittest.TestCase):
             maximum_active = 0
 
             async def probe(_path):
+                del _path
                 nonlocal active, maximum_active
                 active += 1
                 maximum_active = max(maximum_active, active)
@@ -64,6 +65,7 @@ class FFmpegMergeProgressTests(unittest.TestCase):
             maximum_active = 0
 
             async def probe(_path):
+                del _path
                 nonlocal active, maximum_active
                 active += 1
                 maximum_active = max(maximum_active, active)

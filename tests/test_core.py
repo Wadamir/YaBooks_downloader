@@ -22,6 +22,7 @@ class DownloadEngineTests(unittest.TestCase):
             calls = 0
 
             async def operation(context):
+                del context
                 nonlocal calls
                 calls += 1
                 raise ChapterDownloadFailed(
@@ -45,6 +46,7 @@ class DownloadEngineTests(unittest.TestCase):
             calls = 0
 
             async def operation(context):
+                del context
                 nonlocal calls
                 calls += 1
                 raise ChapterDownloadFailed(
@@ -68,6 +70,7 @@ class DownloadEngineTests(unittest.TestCase):
             calls = 0
 
             async def operation(context):
+                del context
                 nonlocal calls
                 calls += 1
                 raise ValueError("unexpected data shape")

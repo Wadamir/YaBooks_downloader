@@ -14,7 +14,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from rich.console import Console
 
 from src.config import (
-    BASE_URL,
     URLS,
     MYBOOKS_DIR,
     DOWNLOAD_RETRY_ATTEMPTS,

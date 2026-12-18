@@ -122,6 +122,8 @@ class SecurityFixTests(unittest.TestCase):
                 item = await restarted_registry.get_item("object-1")
                 self.assertEqual(listing["total"], 1)
                 self.assertEqual(listing["items"][0]["object_key"], "books/Author/Book.epub")
+                self.assertIsNotNone(item)
+                assert item is not None
                 self.assertEqual(item["title"], "Book")
             self.assertEqual(item["storage_backend"], "s3")
 
@@ -154,6 +156,8 @@ class SecurityFixTests(unittest.TestCase):
                 registry = LibraryRegistry(database_path)
                 await registry.initialize()
                 item = await registry.get_item("old-1")
+                self.assertIsNotNone(item)
+                assert item is not None
                 self.assertEqual(item["storage_backend"], "s3")
                 self.assertEqual(item["object_key"], "books/Old.epub")
                 self.assertIsNone(item["format"])
@@ -243,6 +247,8 @@ class SecurityFixTests(unittest.TestCase):
                 self.assertEqual(result["download_url"], request.url_for.return_value)
                 self.assertIsNone(result["url_expires_in"])
                 self.assertIsInstance(response, FileResponse)
+                self.assertIsInstance(response, FileResponse)
+                assert isinstance(response, FileResponse)
                 self.assertEqual(Path(response.path), book.resolve())
 
         asyncio.run(run())
@@ -593,6 +599,7 @@ class SecurityFixTests(unittest.TestCase):
             ]
 
             async def download_resource(resource, content_type):
+                del content_type
                 return resource["uuid"] != "2"
 
             with tempfile.TemporaryDirectory() as directory:

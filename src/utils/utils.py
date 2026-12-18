@@ -1,6 +1,5 @@
 """Shared utilities."""
 import re
-from pathlib import Path
 from src.i18n import t
 
 class SystemExitException(Exception):

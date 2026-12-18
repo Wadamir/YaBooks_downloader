@@ -1,20 +1,17 @@
 import asyncio
-import os
 import re
 import shutil
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, List, Tuple
 
 import aiofiles
-import httpx
 from rich.console import Console
 
 from src.config import FFMPEG_TIMEOUT, MAX_CONCURRENT_FFPROBES, URLS
 from .base import YandexBooksDownloader
 from ..utils.progress import console_output_file, emit
-from ..utils.utils import SystemExitException
 from ..i18n import t
 from ..errors import ChapterDownloadFailed, DownloadError, NetworkError, ResourceUnavailableError
 from ..stages import DownloadStage
@@ -829,7 +826,7 @@ class AudiobooksDownloader:
             elif isinstance(pub_date, (int, float)):
                 try:
                     ts = pub_date / 1000 if pub_date > 1e12 else pub_date
-                    return str(datetime.utcfromtimestamp(ts).year)
+                    return str(datetime.fromtimestamp(ts, timezone.utc).year)
                 except (ValueError, OSError, OverflowError):
                     pass
         return str(datetime.now().year)

@@ -4,7 +4,6 @@ from typing import Any, Optional
 from rich.console import Console
 
 from src.config import (
-    BASE_URL,
     HEADERS,
     get_auth_token_env,
     set_auth_token_env,

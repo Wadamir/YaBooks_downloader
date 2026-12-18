@@ -2,7 +2,6 @@ import os
 import tempfile
 import zipfile
 from pathlib import Path
-import httpx
 from rich.console import Console
 
 from src.config import URLS
@@ -30,7 +29,7 @@ class ComicsDownloader:
         if not download_url:
             raise ResourceUnavailableError(resource.get("title", t("unknown")))
         
-        info, metadata = await self.downloader.get_resource_info(uuid, "comicbook")
+        _, metadata = await self.downloader.get_resource_info(uuid, "comicbook")
         if context is not None:
             context.metadata = metadata
         

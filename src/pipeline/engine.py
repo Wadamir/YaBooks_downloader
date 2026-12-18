@@ -1,9 +1,9 @@
 import asyncio
 import shutil
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, cast
 
-from src.context import DownloadContext, DownloadResult
+from src.context import DownloadContext, DownloadProgress, DownloadResult
 from src.errors import (
     ChapterDownloadFailed,
     DownloadError,
@@ -80,10 +80,10 @@ class DownloadEngine:
                                 )
                             context.on_progress(
                                 DownloadStage.FINISHED,
-                                {
+                                cast(DownloadProgress, {
                                     "size_bytes": size_bytes,
                                     **storage_info,
-                                },
+                                }),
                             )
                             return DownloadResult(True, context)
                         raise DownloadError(

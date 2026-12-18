@@ -1,8 +1,7 @@
 import asyncio
 import time
 from pathlib import Path
-from typing import Optional, List, Dict, Any, Tuple
-from urllib.parse import urljoin
+from typing import Optional, List, Dict, Tuple
 
 import aiofiles
 import httpx
@@ -10,16 +9,12 @@ from rich.console import Console
 
 from src.config import (
     BASE_URL,
-    HEADERS,
     URLS,
     MYBOOKS_DIR,
     MAX_CONCURRENT_DOWNLOADS,
-    HTTP_TIMEOUT,
     PAGE_SIZE,
     DOWNLOAD_CHUNK_SIZE,
     AUDIO_CHUNK_SIZE,
-    MAX_HTTP_CONNECTIONS,
-    MAX_KEEPALIVE_CONNECTIONS,
 )
 from src.utils.utils import sanitize_filename, format_series_position
 from src.i18n import t

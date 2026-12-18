@@ -149,7 +149,7 @@ class BooksDownloader:
             
             if verbose:
                 console.print(f"[dim]{t('books.updating_metadata')}[/dim]")
-            await asyncio.to_thread(self.update_metadata, temp_path, metadata, info)
+            await asyncio.to_thread(self.update_metadata, temp_path, metadata)
             
             epub_path = Path(str(path) + ".epub")
             if epub_path.exists():
@@ -232,7 +232,6 @@ class BooksDownloader:
         self,
         epub_path: Path,
         metadata: dict,
-        book_info: Optional[dict] = None,
     ):
         try:
             if not epub_path.exists():
@@ -347,8 +346,6 @@ class BooksDownloader:
                 return
             except Exception as e:
                 raise DownloadError(f"{t('main.cover_replace_error')}: {e}") from e
-            
-            self._add_cover_manually(epub_path, cover_data)
             
         except Exception as e:
             if 'tmp_path' in locals() and os.path.exists(tmp_path):
