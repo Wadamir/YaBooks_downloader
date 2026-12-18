@@ -524,6 +524,17 @@ class YandexBooksDownloader:
             or data.get("paper_page_count")
             or data.get("pages")
         )
+        duration_seconds = None
+        duration_data = book_data.get("duration") or data.get("duration")
+        if isinstance(duration_data, dict):
+            duration_seconds = duration_data.get("seconds")
+        elif duration_data is not None:
+            duration_seconds = duration_data
+        if duration_seconds is not None:
+            try:
+                duration_seconds = float(duration_seconds)
+            except (TypeError, ValueError):
+                duration_seconds = None
         owner_catalog_title = book_data.get("owner_catalog_title")
         language = book_data.get("language")
         age_restriction = book_data.get("age_restriction")
@@ -551,6 +562,8 @@ class YandexBooksDownloader:
             "source": source,
             "original_year": original_year,
             "page_count": page_count,
+            "duration": duration_seconds,
+            "duration_seconds": duration_seconds,
             "owner_catalog_title": owner_catalog_title,
             "language": language,
             "age_restriction": age_restriction,

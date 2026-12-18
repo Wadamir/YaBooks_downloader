@@ -5,9 +5,43 @@ from pathlib import Path
 from unittest import mock
 
 from src.downloaders.audiobooks import AudiobooksDownloader
+from src.downloaders.base import YandexBooksDownloader
 
 
 class FFmpegMergeProgressTests(unittest.TestCase):
+    def test_book_metadata_contains_page_count(self):
+        downloader = YandexBooksDownloader()
+
+        metadata = downloader.extract_metadata(
+            {
+                "book": {
+                    "uuid": "book-1",
+                    "title": "Test book",
+                    "pages_count": 321,
+                }
+            },
+            "book",
+        )
+
+        self.assertEqual(metadata["page_count"], 321)
+
+    def test_audiobook_metadata_contains_duration_seconds(self):
+        downloader = YandexBooksDownloader()
+
+        metadata = downloader.extract_metadata(
+            {
+                "audiobook": {
+                    "uuid": "audio-1",
+                    "title": "Test audiobook",
+                    "duration": {"seconds": 7321},
+                }
+            },
+            "audiobook",
+        )
+
+        self.assertEqual(metadata["duration"], 7321.0)
+        self.assertEqual(metadata["duration_seconds"], 7321.0)
+
     def test_missing_chapter_durations_are_probed_with_limit_of_two(self):
         async def run():
             downloader = AudiobooksDownloader(mock.Mock())

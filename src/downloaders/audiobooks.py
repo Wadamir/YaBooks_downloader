@@ -98,6 +98,12 @@ class AudiobooksDownloader:
         
         if not chapters_info:
             raise ResourceUnavailableError(t("audio.links_not_found"))
+
+        playlist_duration = sum(
+            float(chapter.get("duration") or 0) for chapter in chapters_info
+        )
+        metadata["duration"] = playlist_duration
+        metadata["duration_seconds"] = playlist_duration
         
         title = resource.get("title", t("unknown_title"))
         authors = resource.get("authors", [])
@@ -623,6 +629,9 @@ class AudiobooksDownloader:
             durations = await self._resolve_chapter_durations(
                 audio_files, ordered_chapters
             )
+            total_duration = sum(duration for duration in durations if duration > 0)
+            metadata["duration"] = total_duration
+            metadata["duration_seconds"] = total_duration
             
             async with aiofiles.open(filelist_path, 'w', encoding='utf-8') as f:
                 for chapter_file in audio_files:
